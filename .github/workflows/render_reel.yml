@@ -1,3 +1,15 @@
+name: Render Reel
+
+on:
+  repository_dispatch:
+    types: [render_reel]
+
+jobs:
+  build-video:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Install FFmpeg, Fonts & Dependencies
         run: |
@@ -5,18 +17,31 @@
           sudo apt-get install -y -qq ffmpeg fonts-noto-core
           pip install -q edge-tts requests pillow
 
+      - name: Download Script & Audio
+        env:
+          MODE: ${{ github.event.client_payload.mode || 'finance' }}
+          SCRIPT_URL: ${{ github.event.client_payload.script_url }}
+          AUDIO_URL: ${{ github.event.client_payload.audio_url }}
+        run: |
+          mkdir -p work output
+          if [ -n "$SCRIPT_URL" ]; then
+            curl -fsSL "$SCRIPT_URL" -o work/script.json
+          fi
+          if [ -n "$AUDIO_URL" ]; then
+            curl -fsSL "$AUDIO_URL" -o work/voice.mp3
+          fi
+
       - name: Render Reel with BG Image & Tamil Captions
         env:
           MODE: ${{ github.event.client_payload.mode || 'finance' }}
         run: |
           python3 - <<'EOF'
-          import glob, json, math, os, re, subprocess, textwrap
+          import glob, json, os, re, subprocess, textwrap
           from PIL import Image, ImageDraw, ImageFont
 
           os.makedirs("work/frames", exist_ok=True)
           os.makedirs("output", exist_ok=True)
 
-          # 1. Script & Audio கோப்புகளைக் கண்டறிக
           script_candidates = [
               "work/script.json",
               f"work/script_{os.environ['MODE']}.json",
@@ -45,14 +70,12 @@
               or title
           )
 
-          # 2. Audio நீளம் (seconds)
           probe = subprocess.check_output([
               "ffprobe", "-v", "error", "-show_entries", "format=duration",
               "-of", "default=noprint_wrappers=1:nokey=1", audio_path
           ], text=True).strip()
           duration = max(5.0, float(probe))
 
-          # 3. Background Image (இருந்தால் எடுக்கும், இல்லையென்றால் dark canvas)
           bg_candidates = [
               f"assets/bg_{os.environ['MODE']}.jpg",
               f"assets/bg_{os.environ['MODE']}.png",
@@ -61,7 +84,6 @@
           ] + glob.glob("assets/*.jpg") + glob.glob("assets/*.png")
           bg_path = next((p for p in bg_candidates if os.path.exists(p)), None)
 
-          # 4. தமிழ் Font
           font_candidates = [
               "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
               "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
@@ -70,7 +92,6 @@
           title_font = ImageFont.truetype(font_path, 56) if font_path else ImageFont.load_default()
           cap_font   = ImageFont.truetype(font_path, 48) if font_path else ImageFont.load_default()
 
-          # 5. கேப்ஷன் chunks உருவாக்குக
           parts = [s.strip() for s in re.split(r"[.!?\n]+", str(raw_text)) if s.strip()]
           chunks = []
           for p in parts or [title]:
@@ -81,31 +102,20 @@
               chunks = [title]
 
           seg_dur = duration / len(chunks)
-
-          # 6. ஒவ்வொரு chunk-க்கும் 1080x1920 overlay PNG (Pillow)
-          #    பிறகு FFmpeg மூலம் background image + zoom + overlay சேர்க்கிறோம்
           W, H = 1080, 1920
           chunk_files = []
           for idx, cap in enumerate(chunks):
               img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
               draw = ImageDraw.Draw(img)
-
-              # மேல் & கீழ் gradient/dim box
               draw.rectangle([40, 140, W - 40, 360], fill=(15, 23, 42, 190))
               draw.rectangle([40, H - 560, W - 40, H - 220], fill=(15, 23, 42, 210))
-
-              # தலைப்பு
               t_lines = textwrap.wrap(str(title), width=20)[:2]
               draw.multiline_text((80, 180), "\n".join(t_lines), font=title_font, fill=(255, 213, 79, 255), spacing=10)
-
-              # கேப்ஷன்
               draw.multiline_text((80, H - 500), cap, font=cap_font, fill=(255, 255, 255, 255), spacing=14)
-
               out_png = f"work/frames/cap_{idx:03d}.png"
               img.save(out_png)
               chunk_files.append((idx * seg_dur, (idx + 1) * seg_dur, out_png))
 
-          # 7. Background clip தயார் செய்க
           if bg_path:
               bg_cmd = [
                   "ffmpeg", "-y", "-loop", "1", "-i", bg_path,
@@ -119,7 +129,6 @@
               ]
           subprocess.run(bg_cmd, check=True)
 
-          # 8. Captions overlay filter_complex
           inputs = ["-i", "work/bg.mp4"]
           filter_parts = []
           prev = "[0:v]"
@@ -139,3 +148,9 @@
           ]
           subprocess.run(cmd, check=True)
           EOF
+
+      - name: Upload Reel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-${{ github.event.client_payload.mode || 'finance' }}
+          path: output/reel.mp4
