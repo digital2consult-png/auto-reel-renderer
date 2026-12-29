@@ -14,7 +14,7 @@ jobs:
       - name: Install FFmpeg, Tamil Fonts & Dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fontconfig fonts-noto-core fonts-noto-extra
+          sudo apt-get install -y -qq ffmpeg fontconfig fonts-noto-core fonts-noto-extra fonts-dejavu-core
           fc-cache -f
           pip install -q edge-tts requests pillow
 
@@ -81,13 +81,13 @@ jobs:
                       except Exception:
                           pass
               s = re.sub(r"#\S+", " ", s)
-              s = re.sub(r"[{}\[\]]", " ", s)
+              s = re.sub(r"[{}\[\]<>|&~`^]", " ", s)
               s = re.sub(r"\b(title|hook|caption|script|hashtags|description)\b\s*[:=]", " ", s, flags=re.I)
               s = s.replace("'", " ").replace('"', " ")
               s = re.sub(r"\s+", " ", s).strip()
               return s
 
-          # 1. Script & Audio கோப்புகள்
+          # 1. Script & Audio
           script_candidates = [
               "work/script.json",
               f"work/script_{mode}.json",
@@ -115,7 +115,7 @@ jobs:
               "news": "முக்கிய செய்திகள்",
               "cinema": "சினிமா தகவல்",
           }
-          title = clean_text(data.get("title")) or mode_titles.get(mode, f"{mode.upper()} அப்டேட்")
+          title = clean_text(data.get("title")) or mode_titles.get(mode, "தமிழ் அப்டேட்")
           raw_body = (
               data.get("caption")
               or data.get("script")
@@ -135,14 +135,14 @@ jobs:
                   "--write-media", audio_path
               ], check=True)
 
-          # 2. Audio நீளம்
+          # 2. Audio duration
           probe = subprocess.check_output([
               "ffprobe", "-v", "error", "-show_entries", "format=duration",
               "-of", "default=noprint_wrappers=1:nokey=1", audio_path
           ], text=True).strip()
           duration = max(5.0, float(probe))
 
-          # 3. Background Image (runtime -> mode -> assets)
+          # 3. Background image
           bg_candidates = [
               "assets/bg_runtime.jpg",
               f"assets/bg_{mode}.jpg",
@@ -154,50 +154,57 @@ jobs:
           ] + sorted(glob.glob("assets/*.jpg")) + sorted(glob.glob("assets/*.png"))
           bg_path = next((p for p in bg_candidates if is_valid_image(p)), None)
 
-          # 4. தமிழ் Font Auto-Detect
-          font_path = None
+          # 4. Fonts (Tamil + ASCII/Latin separate)
+          ta_font_path = None
           try:
               fc_out = subprocess.check_output(["fc-list", ":lang=ta", "file"], text=True)
               fc_files = [line.split(":")[0].strip() for line in fc_out.splitlines() if line.strip()]
               for pref in ("Bold", "Medium", "Regular"):
                   match = next((p for p in fc_files if pref.lower() in p.lower() and os.path.exists(p)), None)
                   if match:
-                      font_path = match
+                      ta_font_path = match
                       break
-              if not font_path and fc_files:
-                  font_path = fc_files[0]
+              if not ta_font_path and fc_files:
+                  ta_font_path = fc_files[0]
           except Exception:
-              font_path = None
+              ta_font_path = None
 
-          if not font_path:
+          if not ta_font_path:
               for cand in [
                   "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
                   "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
-                  "/usr/share/fonts/opentype/noto/NotoSansTamil-Regular.otf",
               ]:
                   if os.path.exists(cand):
-                      font_path = cand
+                      ta_font_path = cand
                       break
 
-          print("Using Tamil font:", font_path)
-          print("Using BG image:", bg_path)
-          title_font = ImageFont.truetype(font_path, 54) if font_path else ImageFont.load_default()
-          badge_font = ImageFont.truetype(font_path, 34) if font_path else ImageFont.load_default()
-          cap_font   = ImageFont.truetype(font_path, 46) if font_path else ImageFont.load_default()
+          ascii_font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          if not os.path.exists(ascii_font_path):
+              ascii_font_path = ta_font_path
 
-          # 5. கேப்ஷன் chunks (அதிகபட்சம் 10)
-          parts = [s.strip() for s in re.split(r"[.!?।,\n]+", body_text) if len(s.strip()) > 2]
+          print("Tamil font:", ta_font_path)
+          print("ASCII font:", ascii_font_path)
+
+          title_font = ImageFont.truetype(ta_font_path, 52) if ta_font_path else ImageFont.load_default()
+          cap_font   = ImageFont.truetype(ta_font_path, 46) if ta_font_path else ImageFont.load_default()
+          badge_font = ImageFont.truetype(ascii_font_path, 32) if ascii_font_path else ImageFont.load_default()
+
+          # 5. Clean sentence chunks (max 8, no awkward cut)
+          sentences = [s.strip() for s in re.split(r"[.!?।]+", body_text) if len(s.strip()) > 3]
           chunks = []
-          for p in parts or [title]:
-              wrapped = textwrap.wrap(p, width=22)
-              for i in range(0, len(wrapped), 2):
-                  chunks.append("\n".join(wrapped[i:i+2]))
+          for s in sentences or [title]:
+              wrapped = textwrap.wrap(s, width=24)
+              if len(wrapped) <= 2:
+                  chunks.append("\n".join(wrapped))
+              else:
+                  for i in range(0, len(wrapped), 2):
+                      chunks.append("\n".join(wrapped[i:i+2]))
           if not chunks:
               chunks = [title]
-          if len(chunks) > 10:
+          if len(chunks) > 8:
               merged = []
-              step = len(chunks) / 10.0
-              for k in range(10):
+              step = len(chunks) / 8.0
+              for k in range(8):
                   s = int(k * step)
                   e = int((k + 1) * step)
                   merged.append("\n".join(chunks[s:max(s+1, e)]))
@@ -206,16 +213,16 @@ jobs:
           seg_dur = duration / len(chunks)
           W, H = 1080, 1920
 
-          # 6. Base background video (Image + Zoom அல்லது Chart/Gold/Silver Visual)
+          # 6. Background video (Image zoom OR animated Chart)
           bg_mp4 = "work/bg.mp4"
+          frames_cnt = max(30, int(duration * 30))
           if bg_path:
-              frames_cnt = max(30, int(duration * 30))
               bg_cmd = [
                   "ffmpeg", "-y", "-loop", "1", "-i", bg_path,
                   "-vf", (
                       f"scale=1240:2208:force_original_aspect_ratio=increase,"
                       f"crop=1240:2208,"
-                      f"zoompan=z='min(zoom+0.0007,1.14)':d={frames_cnt}:s={W}x{H}:fps=30,"
+                      f"zoompan=z='min(zoom+0.0008,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={W}x{H}:fps=30,"
                       f"eq=brightness=-0.08:contrast=1.08"
                   ),
                   "-t", f"{duration:.3f}",
@@ -226,7 +233,6 @@ jobs:
                   bg_path = None
 
           if not bg_path:
-              # Gradient + Gold/Silver/Chart visual fallback
               grad = Image.new("RGB", (W, H), (11, 18, 32))
               gdraw = ImageDraw.Draw(grad)
               for y in range(H):
@@ -235,15 +241,12 @@ jobs:
                   b = int(32 + (78 - 32) * (y / H))
                   gdraw.line([(0, y), (W, y)], fill=(r, g, b))
 
-              # Chart card inside middle area
               cx0, cy0, cx1, cy1 = 70, 520, W - 70, 1240
               gdraw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=28, fill=(15, 23, 42), outline=(245, 158, 11), width=3)
 
-              # Grid lines
               for gy in range(cy0 + 90, cy1 - 60, 110):
                   gdraw.line([(cx0 + 40, gy), (cx1 - 40, gy)], fill=(51, 65, 85), width=2)
 
-              # Bars (Gold & Silver style)
               rng = random.Random(42)
               bar_count = 12
               usable_w = (cx1 - cx0) - 120
@@ -257,7 +260,6 @@ jobs:
                   gdraw.rounded_rectangle([bx, by, bx + bar_w, cy1 - 70], radius=10, fill=bar_color)
                   pts.append((bx + bar_w // 2, by - 25))
 
-              # Trend line
               if len(pts) > 1:
                   gdraw.line(pts, fill=(56, 189, 248), width=7)
                   for px, py in pts:
@@ -267,15 +269,20 @@ jobs:
               grad.save(chart_img)
               subprocess.run([
                   "ffmpeg", "-y", "-loop", "1", "-i", chart_img,
+                  "-vf", (
+                      f"scale=1240:2208,"
+                      f"zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={W}x{H}:fps=30"
+                  ),
                   "-t", f"{duration:.3f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "23",
                   "-pix_fmt", "yuv420p", bg_mp4
               ], check=True)
 
-          # 7. ஒவ்வொரு chunk-க்கும் Header + Caption Overlay
+          # 7. Per-chunk overlay
           concat_list = "work/concat.txt"
           title_lines = textwrap.wrap(title, width=20)[:2]
           title_block = "\n".join(title_lines)
+          badge_label = re.sub(r"[^A-Za-z0-9 ]", "", mode).upper() or "SHORTS"
 
           with open(concat_list, "w", encoding="utf-8") as lf:
               for idx, cap in enumerate(chunks):
@@ -286,18 +293,18 @@ jobs:
                   img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
                   draw = ImageDraw.Draw(img)
 
-                  draw.rounded_rectangle([50, 120, 340, 185], radius=24, fill=(245, 158, 11, 255))
-                  draw.text((80, 132), mode.upper(), font=badge_font, fill=(15, 23, 42, 255))
+                  draw.rounded_rectangle([50, 115, 310, 178], radius=22, fill=(245, 158, 11, 255))
+                  draw.text((82, 128), badge_label, font=badge_font, fill=(15, 23, 42, 255))
 
-                  draw.rounded_rectangle([50, 205, W - 50, 430], radius=28, fill=(15, 23, 42, 225))
+                  draw.rounded_rectangle([50, 200, W - 50, 425], radius=28, fill=(15, 23, 42, 228))
                   draw.multiline_text(
-                      (85, 235), title_block,
+                      (85, 230), title_block,
                       font=title_font, fill=(255, 255, 255, 255), spacing=12
                   )
 
-                  draw.rounded_rectangle([50, H - 580, W - 50, H - 240], radius=28, fill=(2, 6, 23, 235))
+                  draw.rounded_rectangle([50, H - 560, W - 50, H - 240], radius=28, fill=(2, 6, 23, 235))
                   draw.multiline_text(
-                      (85, H - 525), cap,
+                      (85, H - 505), cap,
                       font=cap_font, fill=(255, 248, 220, 255), spacing=16
                   )
 
@@ -316,7 +323,7 @@ jobs:
                   ], check=True)
                   lf.write(f"file '{os.path.abspath(clip_mp4)}'\n")
 
-          # 8. Clips இணைத்து Audio சேர்க்கவும்
+          # 8. Merge video + audio
           merged_v = "work/merged_video.mp4"
           subprocess.run([
               "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
