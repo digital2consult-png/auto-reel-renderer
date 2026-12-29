@@ -24,6 +24,7 @@ jobs:
           SCRIPT_URL: ${{ github.event.client_payload.script_url }}
           AUDIO_URL: ${{ github.event.client_payload.audio_url }}
           IMAGE_URL: ${{ github.event.client_payload.image_url }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: |
           mkdir -p work assets output
           if [ -n "$SCRIPT_URL" ]; then
@@ -35,6 +36,43 @@ jobs:
           if [ -n "$IMAGE_URL" ]; then
             curl -fsSL "$IMAGE_URL" -o assets/bg_runtime.jpg || true
           fi
+          python3 - <<'EOF'
+          import os, random, requests
+
+          key = (os.environ.get("PEXELS_API_KEY") or "").strip()
+          mode = (os.environ.get("MODE") or "finance").strip().lower()
+          out_path = "assets/bg_pexels.jpg"
+
+          queries = {
+              "finance": ["gold bullion coins finance", "stock market chart trading", "silver bars investment"],
+              "news": ["newspaper journalism desk", "global business city lights"],
+              "cinema": ["cinema camera movie set", "film production spotlight"],
+          }
+          q = random.choice(queries.get(mode, ["modern technology abstract"]))
+
+          if key:
+              try:
+                  r = requests.get(
+                      "https://api.pexels.com/v1/search",
+                      headers={"Authorization": key},
+                      params={"query": q, "orientation": "portrait", "per_page": 15},
+                      timeout=20,
+                  )
+                  r.raise_for_status()
+                  photos = r.json().get("photos") or []
+                  if photos:
+                      pick = random.choice(photos)
+                      src = pick.get("src", {})
+                      url = src.get("large2x") or src.get("portrait") or src.get("large")
+                      if url:
+                          img_r = requests.get(url, timeout=25)
+                          img_r.raise_for_status()
+                          with open(out_path, "wb") as f:
+                              f.write(img_r.content)
+                          print("Downloaded Pexels photo for:", q)
+              except Exception as e:
+                  print("Pexels fetch skipped:", e)
+          EOF
 
       - name: Render Reel with BG Image, Chart & Tamil Captions
         env:
@@ -111,11 +149,14 @@ jobs:
                   data = {}
 
           mode_titles = {
-              "finance": "கோல்டு & சந்தை அப்டேட்",
+              "finance": "கோல்டு சந்தை அப்டேட்",
               "news": "முக்கிய செய்திகள்",
               "cinema": "சினிமா தகவல்",
           }
           title = clean_text(data.get("title")) or mode_titles.get(mode, "தமிழ் அப்டேட்")
+          title = re.sub(r"[^\w\s\u0B80-\u0BFF]", " ", title)
+          title = re.sub(r"\s+", " ", title).strip() or mode_titles.get(mode, "தமிழ் அப்டேட்")
+
           raw_body = (
               data.get("caption")
               or data.get("script")
@@ -142,19 +183,24 @@ jobs:
           ], text=True).strip()
           duration = max(5.0, float(probe))
 
-          # 3. Background image
+          # 3. Background image (.jpg, .jpeg, .png அனைத்தையும் சரிபார்க்கும்)
           bg_candidates = [
+              "assets/bg_pexels.jpg",
               "assets/bg_runtime.jpg",
               f"assets/bg_{mode}.jpg",
+              f"assets/bg_{mode}.jpeg",
               f"assets/bg_{mode}.png",
               f"assets/{mode}.jpg",
+              f"assets/{mode}.jpeg",
               f"assets/{mode}.png",
               "assets/bg.jpg",
+              "assets/bg.jpeg",
               "assets/bg.png",
-          ] + sorted(glob.glob("assets/*.jpg")) + sorted(glob.glob("assets/*.png"))
+          ] + sorted(glob.glob("assets/*.jpg")) + sorted(glob.glob("assets/*.jpeg")) + sorted(glob.glob("assets/*.png"))
           bg_path = next((p for p in bg_candidates if is_valid_image(p)), None)
+          print("Selected BG image:", bg_path)
 
-          # 4. Fonts (Tamil + ASCII/Latin separate)
+          # 4. Fonts (Tamil + ASCII separate)
           ta_font_path = None
           try:
               fc_out = subprocess.check_output(["fc-list", ":lang=ta", "file"], text=True)
@@ -182,18 +228,15 @@ jobs:
           if not os.path.exists(ascii_font_path):
               ascii_font_path = ta_font_path
 
-          print("Tamil font:", ta_font_path)
-          print("ASCII font:", ascii_font_path)
-
           title_font = ImageFont.truetype(ta_font_path, 52) if ta_font_path else ImageFont.load_default()
           cap_font   = ImageFont.truetype(ta_font_path, 46) if ta_font_path else ImageFont.load_default()
           badge_font = ImageFont.truetype(ascii_font_path, 32) if ascii_font_path else ImageFont.load_default()
 
-          # 5. Clean sentence chunks (max 8, no awkward cut)
-          sentences = [s.strip() for s in re.split(r"[.!?।]+", body_text) if len(s.strip()) > 3]
+          # 5. Clean sentence chunks + merge orphan last word
+          sentences = [s.strip() for s in re.split(r"[.!?।]+", body_text) if len(s.strip()) > 2]
           chunks = []
           for s in sentences or [title]:
-              wrapped = textwrap.wrap(s, width=24)
+              wrapped = textwrap.wrap(s, width=26)
               if len(wrapped) <= 2:
                   chunks.append("\n".join(wrapped))
               else:
@@ -201,29 +244,31 @@ jobs:
                       chunks.append("\n".join(wrapped[i:i+2]))
           if not chunks:
               chunks = [title]
-          if len(chunks) > 8:
+          if len(chunks) > 7:
               merged = []
-              step = len(chunks) / 8.0
-              for k in range(8):
+              step = len(chunks) / 7.0
+              for k in range(7):
                   s = int(k * step)
                   e = int((k + 1) * step)
                   merged.append("\n".join(chunks[s:max(s+1, e)]))
               chunks = merged
 
+          if len(chunks) > 1 and len(chunks[-1].replace("\n", " ").strip()) <= 12:
+              chunks[-2] = chunks[-2] + "\n" + chunks[-1].replace("\n", " ")
+              chunks.pop()
+
           seg_dur = duration / len(chunks)
           W, H = 1080, 1920
 
-          # 6. Background video (Image zoom OR animated Chart)
+          # 6. Background video (Smooth pan/scale OR animated Chart)
           bg_mp4 = "work/bg.mp4"
-          frames_cnt = max(30, int(duration * 30))
           if bg_path:
               bg_cmd = [
                   "ffmpeg", "-y", "-loop", "1", "-i", bg_path,
                   "-vf", (
-                      f"scale=1240:2208:force_original_aspect_ratio=increase,"
-                      f"crop=1240:2208,"
-                      f"zoompan=z='min(zoom+0.0008,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={W}x{H}:fps=30,"
-                      f"eq=brightness=-0.08:contrast=1.08"
+                      f"scale=1296:2304:force_original_aspect_ratio=increase,"
+                      f"crop={W}:{H}:x='(iw-{W})*(0.5+0.4*sin(t*0.35))':y='(ih-{H})*(0.5+0.4*cos(t*0.3))',"
+                      f"eq=brightness=-0.12:contrast=1.12,fps=30"
                   ),
                   "-t", f"{duration:.3f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "23",
@@ -240,13 +285,8 @@ jobs:
                   g = int(18 + (45 - 18) * (y / H))
                   b = int(32 + (78 - 32) * (y / H))
                   gdraw.line([(0, y), (W, y)], fill=(r, g, b))
-
               cx0, cy0, cx1, cy1 = 70, 520, W - 70, 1240
               gdraw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=28, fill=(15, 23, 42), outline=(245, 158, 11), width=3)
-
-              for gy in range(cy0 + 90, cy1 - 60, 110):
-                  gdraw.line([(cx0 + 40, gy), (cx1 - 40, gy)], fill=(51, 65, 85), width=2)
-
               rng = random.Random(42)
               bar_count = 12
               usable_w = (cx1 - cx0) - 120
@@ -259,20 +299,13 @@ jobs:
                   bar_color = (245, 158, 11) if i % 2 == 0 else (148, 163, 184)
                   gdraw.rounded_rectangle([bx, by, bx + bar_w, cy1 - 70], radius=10, fill=bar_color)
                   pts.append((bx + bar_w // 2, by - 25))
-
               if len(pts) > 1:
                   gdraw.line(pts, fill=(56, 189, 248), width=7)
-                  for px, py in pts:
-                      gdraw.ellipse([px - 10, py - 10, px + 10, py + 10], fill=(255, 255, 255))
-
               chart_img = "work/chart_bg.png"
               grad.save(chart_img)
               subprocess.run([
                   "ffmpeg", "-y", "-loop", "1", "-i", chart_img,
-                  "-vf", (
-                      f"scale=1240:2208,"
-                      f"zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={W}x{H}:fps=30"
-                  ),
+                  "-vf", f"scale=1200:2133,crop={W}:{H}:x='(iw-{W})/2':y='(ih-{H})*(0.5+0.3*sin(t*0.4))',fps=30",
                   "-t", f"{duration:.3f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "23",
                   "-pix_fmt", "yuv420p", bg_mp4
