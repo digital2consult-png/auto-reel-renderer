@@ -1,46 +1,141 @@
-name: Render Reel
 
-on:
-  repository_dispatch:
-    types: [render_reel]
-
-jobs:
-  build-video:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install FFmpeg & Edge TTS
+      - name: Install FFmpeg, Fonts & Dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg jq
-          pip install -q edge-tts
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core
+          pip install -q edge-tts requests pillow
 
-      - name: Download Script & Audio
+      - name: Render Reel with BG Image & Tamil Captions
+        env:
+          MODE: ${{ github.event.client_payload.mode || 'finance' }}
         run: |
-          mkdir -p work output
-          MODE="${{ github.event.client_payload.mode }}"
-          curl -fsSL "${{ github.event.client_payload.script_url }}" -o work/script.json
-          curl -fsSL "${{ github.event.client_payload.audio_url }}" -o work/bigrock_voice.mp3
-          jq -r '.script.narration_ta' work/script.json > work/narration.txt
-          jq -r '.script.title' work/script.json > work/title.txt
+          python3 - <<'EOF'
+          import glob, json, math, os, re, subprocess, textwrap
+          from PIL import Image, ImageDraw, ImageFont
 
-      - name: Generate Natural Tamil Voice (Edge TTS)
-        run: |
-          TEXT=$(cat work/narration.txt)
-          edge-tts --voice ta-IN-ValluvarNeural --text "$TEXT" --write-media work/voice.mp3 || cp work/bigrock_voice.mp3 work/voice.mp3
+          os.makedirs("work/frames", exist_ok=True)
+          os.makedirs("output", exist_ok=True)
 
-      - name: Render 9:16 Video with FFmpeg
-        run: |
-          MODE="${{ github.event.client_payload.mode }}"
-          DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 work/voice.mp3)
-          ffmpeg -y -f lavfi -i color=c=0x0f172a:s=1080x1920:d=${DUR} -i work/voice.mp3 \
-            -c:v libx264 -tune stillimage -pix_fmt yuv420p \
-            -c:a aac -b:a 192k -shortest "output/reel_${MODE}.mp4"
+          # 1. Script & Audio கோப்புகளைக் கண்டறிக
+          script_candidates = [
+              "work/script.json",
+              f"work/script_{os.environ['MODE']}.json",
+          ] + glob.glob("work/*.json")
+          script_path = next((p for p in script_candidates if os.path.exists(p)), None)
 
-      - name: Upload Rendered Reel Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: reel-${{ github.event.client_payload.mode }}
-          path: output/*.mp4
+          audio_candidates = [
+              "work/voice.mp3",
+              f"work/voice_{os.environ['MODE']}.mp3",
+          ] + glob.glob("work/*.mp3")
+          audio_path = next((p for p in audio_candidates if os.path.exists(p)), None)
+
+          if not audio_path:
+              raise FileNotFoundError("Audio MP3 file not found in work/")
+
+          data = {}
+          if script_path:
+              with open(script_path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+
+          title = data.get("title") or f"{os.environ['MODE'].upper()} அப்டேட்"
+          raw_text = (
+              data.get("caption")
+              or data.get("script")
+              or data.get("hook")
+              or title
+          )
+
+          # 2. Audio நீளம் (seconds)
+          probe = subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries", "format=duration",
+              "-of", "default=noprint_wrappers=1:nokey=1", audio_path
+          ], text=True).strip()
+          duration = max(5.0, float(probe))
+
+          # 3. Background Image (இருந்தால் எடுக்கும், இல்லையென்றால் dark canvas)
+          bg_candidates = [
+              f"assets/bg_{os.environ['MODE']}.jpg",
+              f"assets/bg_{os.environ['MODE']}.png",
+              "assets/bg.jpg",
+              "assets/bg.png",
+          ] + glob.glob("assets/*.jpg") + glob.glob("assets/*.png")
+          bg_path = next((p for p in bg_candidates if os.path.exists(p)), None)
+
+          # 4. தமிழ் Font
+          font_candidates = [
+              "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf",
+              "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf",
+          ]
+          font_path = next((p for p in font_candidates if os.path.exists(p)), None)
+          title_font = ImageFont.truetype(font_path, 56) if font_path else ImageFont.load_default()
+          cap_font   = ImageFont.truetype(font_path, 48) if font_path else ImageFont.load_default()
+
+          # 5. கேப்ஷன் chunks உருவாக்குக
+          parts = [s.strip() for s in re.split(r"[.!?\n]+", str(raw_text)) if s.strip()]
+          chunks = []
+          for p in parts or [title]:
+              wrapped = textwrap.wrap(p, width=22)
+              for i in range(0, len(wrapped), 2):
+                  chunks.append("\n".join(wrapped[i:i+2]))
+          if not chunks:
+              chunks = [title]
+
+          seg_dur = duration / len(chunks)
+
+          # 6. ஒவ்வொரு chunk-க்கும் 1080x1920 overlay PNG (Pillow)
+          #    பிறகு FFmpeg மூலம் background image + zoom + overlay சேர்க்கிறோம்
+          W, H = 1080, 1920
+          chunk_files = []
+          for idx, cap in enumerate(chunks):
+              img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+              draw = ImageDraw.Draw(img)
+
+              # மேல் & கீழ் gradient/dim box
+              draw.rectangle([40, 140, W - 40, 360], fill=(15, 23, 42, 190))
+              draw.rectangle([40, H - 560, W - 40, H - 220], fill=(15, 23, 42, 210))
+
+              # தலைப்பு
+              t_lines = textwrap.wrap(str(title), width=20)[:2]
+              draw.multiline_text((80, 180), "\n".join(t_lines), font=title_font, fill=(255, 213, 79, 255), spacing=10)
+
+              # கேப்ஷன்
+              draw.multiline_text((80, H - 500), cap, font=cap_font, fill=(255, 255, 255, 255), spacing=14)
+
+              out_png = f"work/frames/cap_{idx:03d}.png"
+              img.save(out_png)
+              chunk_files.append((idx * seg_dur, (idx + 1) * seg_dur, out_png))
+
+          # 7. Background clip தயார் செய்க
+          if bg_path:
+              bg_cmd = [
+                  "ffmpeg", "-y", "-loop", "1", "-i", bg_path,
+                  "-vf", f"scale=1240:2208,zoompan=z='min(zoom+0.0008,1.15)':d={int(duration*30)}:s=1080x1920:fps=30",
+                  "-t", str(duration), "-c:v", "libx264", "-pix_fmt", "yuv420p", "work/bg.mp4"
+              ]
+          else:
+              bg_cmd = [
+                  "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=#0f172a:s=1080x1920:r=30:d={duration}",
+                  "-c:v", "libx264", "-pix_fmt", "yuv420p", "work/bg.mp4"
+              ]
+          subprocess.run(bg_cmd, check=True)
+
+          # 8. Captions overlay filter_complex
+          inputs = ["-i", "work/bg.mp4"]
+          filter_parts = []
+          prev = "[0:v]"
+          for i, (start, end, png) in enumerate(chunk_files, start=1):
+              inputs += ["-i", png]
+              nxt = f"[v{i}]"
+              filter_parts.append(f"{prev}[{i}:v]overlay=0:0:enable='between(t,{start:.2f},{end:.2f})'{nxt}")
+              prev = nxt
+
+          cmd = [
+              "ffmpeg", "-y", *inputs, "-i", audio_path,
+              "-filter_complex", ";".join(filter_parts),
+              "-map", prev, "-map", f"{len(inputs)}:a",
+              "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+              "-c:a", "aac", "-b:a", "128k", "-shortest",
+              "output/reel.mp4"
+          ]
+          subprocess.run(cmd, check=True)
+          EOF
