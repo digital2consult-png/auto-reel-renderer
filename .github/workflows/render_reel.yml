@@ -1,0 +1,46 @@
+name: Render Reel
+
+on:
+  repository_dispatch:
+    types: [render_reel]
+
+jobs:
+  build-video:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg & Edge TTS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg jq
+          pip install -q edge-tts
+
+      - name: Download Script & Audio
+        run: |
+          mkdir -p work output
+          MODE="${{ github.event.client_payload.mode }}"
+          curl -fsSL "${{ github.event.client_payload.script_url }}" -o work/script.json
+          curl -fsSL "${{ github.event.client_payload.audio_url }}" -o work/bigrock_voice.mp3
+          jq -r '.script.narration_ta' work/script.json > work/narration.txt
+          jq -r '.script.title' work/script.json > work/title.txt
+
+      - name: Generate Natural Tamil Voice (Edge TTS)
+        run: |
+          TEXT=$(cat work/narration.txt)
+          edge-tts --voice ta-IN-ValluvarNeural --text "$TEXT" --write-media work/voice.mp3 || cp work/bigrock_voice.mp3 work/voice.mp3
+
+      - name: Render 9:16 Video with FFmpeg
+        run: |
+          MODE="${{ github.event.client_payload.mode }}"
+          DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 work/voice.mp3)
+          ffmpeg -y -f lavfi -i color=c=0x0f172a:s=1080x1920:d=${DUR} -i work/voice.mp3 \
+            -c:v libx264 -tune stillimage -pix_fmt yuv420p \
+            -c:a aac -b:a 192k -shortest "output/reel_${MODE}.mp4"
+
+      - name: Upload Rendered Reel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-${{ github.event.client_payload.mode }}
+          path: output/*.mp4
