@@ -1,0 +1,79 @@
+name: Daily Tamil Shorts Render
+
+on:
+  schedule:
+    - cron: '30 2 * * *' # Daily 8:00 AM IST (02:30 UTC)
+  workflow_dispatch: # Manual trigger from GitHub Actions UI
+
+permissions:
+  contents: read
+
+jobs:
+  render-shorts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and Tamil fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
+
+      - name: Prepare inputs and render 9:16 Shorts
+        run: |
+          set -euo pipefail
+          mkdir -p out work
+
+          FONT_PATH="/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf"
+          if [ ! -f "$FONT_PATH" ]; then
+            FONT_PATH=$(fc-list :lang=ta file | head -n1 | cut -d: -f1 || true)
+          fi
+
+          DATE_TAG=$(TZ='Asia/Kolkata' date +'%Y-%m-%d')
+          BG_IMAGE=$(find assets -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) 2>/dev/null | sort | head -n1 || true)
+
+          render_short() {
+            local slug="$1"
+            local headline="$2"
+            local bg_color="$3"
+            local out_file="out/${slug}_${DATE_TAG}.mp4"
+
+            # Escape single quotes and colons for FFmpeg drawtext
+            local safe_headline
+            safe_headline=$(printf '%s' "$headline" | sed "s/'/\\\\'/g; s/:/\\\\:/g")
+
+            local vf_chain
+            if [ -n "$FONT_PATH" ]; then
+              vf_chain="drawtext=fontfile='${FONT_PATH}':text='${safe_headline}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
+            else
+              vf_chain="drawtext=text='${safe_headline}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
+            fi
+
+            if [ -n "$BG_IMAGE" ]; then
+              ffmpeg -y -loop 1 -i "$BG_IMAGE" -t 15 \
+                -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.12)':d=375:s=1080x1920:fps=25,${vf_chain}" \
+                -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart \
+                "$out_file"
+            else
+              ffmpeg -y -f lavfi -i "color=c=${bg_color}:s=1080x1920:r=25:d=15" \
+                -vf "${vf_chain}" \
+                -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart \
+                "$out_file"
+            fi
+          }
+
+          render_short "gold_rate" "Gold Rate Today - ${DATE_TAG}" "#1f1908"
+          render_short "cinema_news" "Cinema Updates - ${DATE_TAG}" "#111827"
+          render_short "gossip" "Buzz & Gossip - ${DATE_TAG}" "#2a1024"
+
+          ls -lh out/*.mp4
+
+      - name: Upload rendered MP4s as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tamil-shorts-${{ github.run_number }}
+          path: out/*.mp4
+          retention-days: 3
+          if-no-files-found: error
+
