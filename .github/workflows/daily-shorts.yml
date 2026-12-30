@@ -15,57 +15,106 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install FFmpeg and Tamil fonts
+      - name: Install FFmpeg, Python & Tamil fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 fontconfig fonts-lohit-taml fonts-noto-extra
 
-      - name: Prepare inputs and render 9:16 Shorts
+      - name: Prepare daily updates and render 9:16 Shorts
         run: |
           set -euo pipefail
           mkdir -p out work
 
-          FONT_PATH="/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf"
-          if [ ! -f "$FONT_PATH" ]; then
-            FONT_PATH=$(fc-list :lang=ta file | head -n1 | cut -d: -f1 || true)
+          # 1. Pick Tamil font (repo font first, then system Tamil font)
+          FONT_PATH=""
+          if [ -f "assets/fonts/NotoSansTamil-Regular.ttf" ]; then
+            FONT_PATH="assets/fonts/NotoSansTamil-Regular.ttf"
+          else
+            FONT_PATH=$(fc-list :lang=ta file 2>/dev/null | head -n1 | cut -d: -f1 || true)
+          fi
+          echo "Using font: ${FONT_PATH:-none}"
+
+          # 2. Daily date & rotating background pool
+          DATE_TAG=$(TZ='Asia/Kolkata' date +'%Y-%m-%d')
+          DAY_NUM=$(TZ='Asia/Kolkata' date +'%j' | sed 's/^0*//')
+          DAY_NUM=${DAY_NUM:-1}
+
+          mapfile -t BG_LIST < <(find assets -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) 2>/dev/null | sort || true)
+          BG_COUNT=${#BG_LIST[@]}
+
+          # 3. Optional daily headlines generator (if you add scripts/fetch_daily_updates.py)
+          GOLD_TEXT="இன்றைய தங்கம் விலை ($DATE_TAG)"
+          CINEMA_TEXT="இன்றைய சினிமா அப்டேட் ($DATE_TAG)"
+          GOSSIP_TEXT="கோலிவுட் கிசுகிசு ($DATE_TAG)"
+
+          if [ -f "scripts/fetch_daily_updates.py" ]; then
+            python3 scripts/fetch_daily_updates.py > work/updates.env || true
+            if [ -f "work/updates.env" ]; then
+              # shellcheck disable=SC1091
+              source work/updates.env || true
+              GOLD_TEXT="${GOLD_TEXT:-இன்றைய தங்கம் விலை ($DATE_TAG)}"
+              CINEMA_TEXT="${CINEMA_TEXT:-இன்றைய சினிமா அப்டேட் ($DATE_TAG)}"
+              GOSSIP_TEXT="${GOSSIP_TEXT:-கோலிவுட் கிசுகிசு ($DATE_TAG)}"
+            fi
           fi
 
-          DATE_TAG=$(TZ='Asia/Kolkata' date +'%Y-%m-%d')
-          BG_IMAGE=$(find assets -maxdepth 2 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) 2>/dev/null | sort | head -n1 || true)
+          # 4. Audio input (repo BGM if available, else soft ambient tone)
+          HAS_BG_AUDIO=0
+          if [ -f "assets/audio/bg.mp3" ]; then
+            HAS_BG_AUDIO=1
+          fi
 
           render_short() {
-            local slug="$1"
-            local headline="$2"
-            local bg_color="$3"
+            local idx="$1"
+            local slug="$2"
+            local headline="$3"
+            local bg_color="$4"
             local out_file="out/${slug}_${DATE_TAG}.mp4"
 
-            # Escape single quotes and colons for FFmpeg drawtext
             local safe_headline
             safe_headline=$(printf '%s' "$headline" | sed "s/'/\\\\'/g; s/:/\\\\:/g")
 
-            local vf_chain
+            local draw_cmd
             if [ -n "$FONT_PATH" ]; then
-              vf_chain="drawtext=fontfile='${FONT_PATH}':text='${safe_headline}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
+              draw_cmd="drawtext=fontfile='${FONT_PATH}':text='${safe_headline}':fontcolor=white:fontsize=54:box=1:boxcolor=black@0.65:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
             else
-              vf_chain="drawtext=text='${safe_headline}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
+              draw_cmd="drawtext=text='${safe_headline}':fontcolor=white:fontsize=54:box=1:boxcolor=black@0.65:boxborderw=24:x=(w-text_w)/2:y=(h-text_h)/2"
             fi
 
-            if [ -n "$BG_IMAGE" ]; then
-              ffmpeg -y -loop 1 -i "$BG_IMAGE" -t 15 \
-                -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.12)':d=375:s=1080x1920:fps=25,${vf_chain}" \
+            local video_input_args=()
+            local vf_chain=""
+            if [ "$BG_COUNT" -gt 0 ]; then
+              local pick=$(( (DAY_NUM + idx) % BG_COUNT ))
+              local bg_img="${BG_LIST[$pick]}"
+              video_input_args=(-loop 1 -i "$bg_img" -t 15)
+              vf_chain="scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.12)':d=375:s=1080x1920:fps=25,${draw_cmd}"
+            else
+              video_input_args=(-f lavfi -i "color=c=${bg_color}:s=1080x1920:r=25:d=15")
+              vf_chain="${draw_cmd}"
+            fi
+
+            if [ "$HAS_BG_AUDIO" -eq 1 ]; then
+              ffmpeg -y "${video_input_args[@]}" -stream_loop -1 -i "assets/audio/bg.mp3" \
+                -vf "${vf_chain}" \
+                -map 0:v -map 1:a -t 15 \
                 -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart \
+                -c:a aac -b:a 128k -shortest \
                 "$out_file"
             else
-              ffmpeg -y -f lavfi -i "color=c=${bg_color}:s=1080x1920:r=25:d=15" \
+              ffmpeg -y "${video_input_args[@]}" \
+                -f lavfi -i "sine=frequency=220:sample_rate=44100:duration=15" \
+                -af "lowpass=f=450,volume=0.06" \
                 -vf "${vf_chain}" \
+                -map 0:v -map 1:a \
                 -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart \
+                -c:a aac -b:a 128k -shortest \
                 "$out_file"
             fi
           }
 
-          render_short "gold_rate" "Gold Rate Today - ${DATE_TAG}" "#1f1908"
-          render_short "cinema_news" "Cinema Updates - ${DATE_TAG}" "#111827"
-          render_short "gossip" "Buzz & Gossip - ${DATE_TAG}" "#2a1024"
+          render_short 0 "gold_rate" "$GOLD_TEXT" "#1f1908"
+          render_short 1 "cinema_news" "$CINEMA_TEXT" "#111827"
+          render_short 2 "gossip" "$GOSSIP_TEXT" "#2a1024"
 
           ls -lh out/*.mp4
 
@@ -76,4 +125,3 @@ jobs:
           path: out/*.mp4
           retention-days: 3
           if-no-files-found: error
-
