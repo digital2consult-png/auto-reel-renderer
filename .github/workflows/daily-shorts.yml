@@ -111,7 +111,7 @@ jobs:
 
           gold_titles = fetch_rss_titles(gold_url, max_items=1, max_len=75)
           silver_titles = fetch_rss_titles(silver_url, max_items=1, max_len=75)
-          rasi_titles = fetch_rss_titles(rasi_url, max_items=2, max_len=85)
+          rasi_titles = fetch_rss_titles(rasi_url, max_items=1, max_len=85)
           cinema_titles = fetch_rss_titles(cinema_url, max_items=2, max_len=85)
           gossip_titles = fetch_rss_titles(gossip_url, max_items=2, max_len=85)
 
