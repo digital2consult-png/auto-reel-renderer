@@ -17,12 +17,14 @@ jobs:
 
       - name: Install FFmpeg, Python, Pillow, edge-tts & Tamil fonts
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip fontconfig fonts-noto-core fonts-noto-extra fonts-lohit-taml
+          sudo apt-get install -y --no-install-recommends ffmpeg python3 python3-pip fontconfig fonts-noto-extra fonts-lohit-taml
           pip3 install --break-system-packages --no-cache-dir --upgrade edge-tts pillow
 
       - name: Fetch Daily Tamil News (RSS) & Build Scripts
         run: |
+          set -euo pipefail
           mkdir -p work out
           cat << 'EOF' > work/fetch_news.py
           import urllib.request
@@ -239,15 +241,82 @@ jobs:
           draw.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=32, fill=(0, 0, 0, 185))
 
           bbox_t = draw.textbbox((0, 0), title, font=f_title)
-          tw, th = bbox_t[2] - bbox_t[0], bbox_t[3] - bbox_t[1]
+          tw = bbox_t[2] - bbox_t[0]
           draw.text(((W - tw) / 2, 835), title, font=f_title, fill=(255, 255, 255, 255))
 
           bbox_d = draw.textbbox((0, 0), date_str, font=f_date)
-          dw, dh = bbox_d[2] - bbox_d[0], bbox_d[3] - bbox_d[1]
+          dw = bbox_d[2] - bbox_d[0]
           draw.text(((W - dw) / 2, 975), date_str, font=f_date, fill=(255, 213, 79, 255))
 
           img.save(out_png)
           EOF
 
           DATE_TAG=$(TZ='Asia/Kolkata' date +'%Y-%m-%d')
-          DATE_LABEL=$(TZ='Asia/Kolkata' date +'%d %b %
+          DATE_LABEL=$(TZ='Asia/Kolkata' date +'%d %b %Y')
+
+          render_short() {
+            local slug="$1"
+            local title="$2"
+            local bg_color="$3"
+            local script_file="work/${slug}_script.txt"
+            local cat_dir="assets/${slug}"
+            local audio_file="work/${slug}.mp3"
+            local overlay_file="work/${slug}_overlay.png"
+            local out_file="out/${slug}_${DATE_TAG}.mp4"
+
+            local script_text
+            script_text=$(cat "$script_file")
+
+            edge-tts --voice "ta-IN-PallaviNeural" --rate="+6%" --text "$script_text" --write-media "$audio_file"
+            [ -s "$audio_file" ]
+
+            local dur
+            dur=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$audio_file")
+
+            cp "$audio_file" "out/${slug}_${DATE_TAG}.mp3"
+            cp "$script_file" "out/${slug}_${DATE_TAG}_script.txt"
+
+            python3 work/make_overlay.py "$overlay_file" "$title" "$DATE_LABEL" "$FONT_PATH"
+
+            local bg_img=""
+            if [ -d "$cat_dir" ]; then
+              bg_img=$(find "$cat_dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) | sort | head -n1 || true)
+            fi
+
+            if [ -n "$bg_img" ]; then
+              ffmpeg -y -loop 1 -i "$bg_img" -i "$overlay_file" -i "$audio_file" \
+                -filter_complex "\
+[0:v]scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,\
+crop=w='1080+(1296-1080)*(1-t/max(${dur}\,1))':h='1920+(2304-1920)*(1-t/max(${dur}\,1))':x='(iw-ow)/2':y='(ih-oh)/2',\
+scale=1080:1920,fps=25[bg];\
+[bg][1:v]overlay=0:0[v]" \
+                -map "[v]" -map 2:a:0 \
+                -c:v libx264 -preset ultrafast -crf 24 -pix_fmt yuv420p -movflags +faststart \
+                -c:a aac -b:a 128k -ar 44100 -shortest \
+                "$out_file"
+            else
+              ffmpeg -y -f lavfi -i "color=c=${bg_color}:s=1080x1920:r=25:d=${dur}" -i "$overlay_file" -i "$audio_file" \
+                -filter_complex "[0:v][1:v]overlay=0:0[v]" \
+                -map "[v]" -map 2:a:0 \
+                -c:v libx264 -preset ultrafast -crf 24 -pix_fmt yuv420p -movflags +faststart \
+                -c:a aac -b:a 128k -ar 44100 -shortest \
+                "$out_file"
+            fi
+          }
+
+          render_short "gold_rate" "இன்றைய தங்கம் விலை" "#1f1908"
+          render_short "silver_rate" "இன்றைய வெள்ளி விலை" "#1b222c"
+          render_short "rasi_palan" "இன்றைய ராசிபலன்" "#241330"
+          render_short "market_fuel" "மார்க்கெட் & எரிபொருள்" "#0f2421"
+          render_short "tn_alerts" "தமிழ்நாடு அறிவிப்புகள்" "#1d263b"
+          render_short "daily_trend" "இன்றைய ட்ரெண்டிங் செய்தி" "#3b0d0c"
+
+          ls -lh out/
+
+      - name: Upload rendered MP4s, MP3s & Scripts as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tamil-shorts-${{ github.run_number }}
+          path: out/*
+          retention-days: 3
+          if-no-files-found: error
