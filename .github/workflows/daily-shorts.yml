@@ -285,11 +285,7 @@ jobs:
 
             if [ -n "$bg_img" ]; then
               ffmpeg -y -loop 1 -i "$bg_img" -i "$overlay_file" -i "$audio_file" \
-                -filter_complex "\
-[0:v]scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,\
-crop=w='1080+(1296-1080)*(1-t/max(${dur}\,1))':h='1920+(2304-1920)*(1-t/max(${dur}\,1))':x='(iw-ow)/2':y='(ih-oh)/2',\
-scale=1080:1920,fps=25[bg];\
-[bg][1:v]overlay=0:0[v]" \
+                -filter_complex "[0:v]scale=1188:2112:force_original_aspect_ratio=increase,crop=1080:1920:(iw-ow)/2:(ih-oh)/2,fps=25[bg];[bg][1:v]overlay=0:0[v]" \
                 -map "[v]" -map 2:a:0 \
                 -c:v libx264 -preset ultrafast -crf 24 -pix_fmt yuv420p -movflags +faststart \
                 -c:a aac -b:a 128k -ar 44100 -shortest \
