@@ -54,6 +54,10 @@ jobs:
               (r'\bGold\b', 'தங்கம்'),
               (r'\bSilver\b', 'வெள்ளி'),
               (r'\bPrice\b', 'விலை'),
+              (r'\bPetrol\b', 'பெட்ரோல்'),
+              (r'\bDiesel\b', 'டீசல்'),
+              (r'\bNifty\b', 'நிஃப்டி'),
+              (r'\bSensex\b', 'சென்செக்ஸ்'),
               (r'\b22K\b', '22 கேரட்'),
               (r'\b24K\b', '24 கேரட்'),
               (r'\b18K\b', '18 கேரட்'),
@@ -106,14 +110,14 @@ jobs:
           gold_url = "https://news.google.com/rss/search?q=" + quote("சென்னை தங்கம் விலை இன்றைய நிலவரம்") + "&hl=ta&gl=IN&ceid=IN:ta"
           silver_url = "https://news.google.com/rss/search?q=" + quote("சென்னை வெள்ளி விலை இன்றைய நிலவரம்") + "&hl=ta&gl=IN&ceid=IN:ta"
           rasi_url = "https://news.google.com/rss/search?q=" + quote("இன்றைய ராசிபலன் தமிழ்") + "&hl=ta&gl=IN&ceid=IN:ta"
-          cinema_url = "https://news.google.com/rss/search?q=" + quote("தமிழ் சினிமா பாக்ஸ் ஆபீஸ் செய்திகள்") + "&hl=ta&gl=IN&ceid=IN:ta"
-          gossip_url = "https://news.google.com/rss/search?q=" + quote("கோலிவுட் சினிமா அப்டேட்ஸ்") + "&hl=ta&gl=IN&ceid=IN:ta"
+          market_fuel_url = "https://news.google.com/rss/search?q=" + quote("சென்னை பெட்ரோல் டீசல் விலை நிஃப்டி சென்செக்ஸ் இன்று") + "&hl=ta&gl=IN&ceid=IN:ta"
+          tn_alerts_url = "https://news.google.com/rss/search?q=" + quote("தமிழ்நாடு அரசு அறிவிப்பு ரேஷன் வானிலை இன்று") + "&hl=ta&gl=IN&ceid=IN:ta"
 
           gold_titles = fetch_rss_titles(gold_url, max_items=1, max_len=75)
           silver_titles = fetch_rss_titles(silver_url, max_items=1, max_len=75)
           rasi_titles = fetch_rss_titles(rasi_url, max_items=1, max_len=85)
-          cinema_titles = fetch_rss_titles(cinema_url, max_items=2, max_len=85)
-          gossip_titles = fetch_rss_titles(gossip_url, max_items=2, max_len=85)
+          market_fuel_titles = fetch_rss_titles(market_fuel_url, max_items=2, max_len=85)
+          tn_alerts_titles = fetch_rss_titles(tn_alerts_url, max_items=2, max_len=85)
 
           scripts = {
               "gold_rate": build_script(
@@ -134,17 +138,17 @@ jobs:
                   "நாளைய ராசிபலனுக்கு சேனலை சப்ஸ்கிரைப் செய்யுங்கள்.",
                   "வணக்கம். இன்றைய ராசிபலன் மற்றும் நல்ல நேர தகவல்களுக்கு சேனலை சப்ஸ்கிரைப் செய்யுங்கள்."
               ),
-              "cinema_news": build_script(
-                  "வணக்கம். இன்றைய முக்கிய சினிமா செய்திகள்.",
-                  cinema_titles,
-                  "தொடர்ந்து இணைந்திருங்கள்.",
-                  "வணக்கம். இன்றைய சினிமா செய்திகள் மற்றும் வசூல் தகவல்களுக்கு தொடர்ந்து இணைந்திருங்கள்."
+              "market_fuel": build_script(
+                  "வணக்கம். இன்றைய மார்க்கெட் மற்றும் எரிபொருள் அப்டேட்.",
+                  market_fuel_titles,
+                  "தினசரி சந்தை தகவல்களுக்கு சேனலை சப்ஸ்கிரைப் செய்யுங்கள்.",
+                  "வணக்கம். இன்றைய பங்குச்சந்தை மற்றும் பெட்ரோல் டீசல் விலை அப்டேட்களுக்கு இணைந்திருங்கள்."
               ),
-              "gossip": build_script(
-                  "வணக்கம். இன்றைய கோலிவுட் அப்டேட்ஸ்.",
-                  gossip_titles,
-                  "சேனலை ஃபாலோ செய்யுங்கள்.",
-                  "வணக்கம். இன்றைய கோலிவுட் தகவல்களுக்கு சேனலை ஃபாலோ செய்யுங்கள்."
+              "tn_alerts": build_script(
+                  "வணக்கம். இன்றைய தமிழ்நாடு முக்கிய அறிவிப்புகள்.",
+                  tn_alerts_titles,
+                  "உள்ளூர் அப்டேட்களுக்கு சேனலை சப்ஸ்கிரைப் செய்யுங்கள்.",
+                  "வணக்கம். இன்றைய தமிழ்நாடு அரசு மற்றும் பொது அறிவிப்புகளுக்கு சேனலை சப்ஸ்கிரைப் செய்யுங்கள்."
               ),
           }
 
@@ -239,8 +243,8 @@ jobs:
           render_short "gold_rate" "இன்றைய தங்கம் விலை" "#1f1908"
           render_short "silver_rate" "இன்றைய வெள்ளி விலை" "#1b222c"
           render_short "rasi_palan" "இன்றைய ராசிபலன்" "#241330"
-          render_short "cinema_news" "சினிமா செய்திகள்" "#111827"
-          render_short "gossip" "கோலிவுட் அப்டேட்ஸ்" "#2a1024"
+          render_short "market_fuel" "மார்க்கெட் & எரிபொருள்" "#0f2421"
+          render_short "tn_alerts" "தமிழ்நாடு அறிவிப்புகள்" "#1d263b"
 
           ls -lh out/
 
