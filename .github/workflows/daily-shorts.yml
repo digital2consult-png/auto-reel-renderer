@@ -98,6 +98,9 @@ jobs:
           img.save(out_png)
           EOF
 
+      # உங்க பழைய repo-ல news fetch / TTS audio உருவாக்குற step இருந்தா,
+      # அதை இந்த இடத்துல (Generate Shorts-க்கு முன்னாடி) அப்படியே வச்சுக்கோங்க.
+
       - name: Generate Shorts
         shell: bash
         run: |
@@ -110,6 +113,11 @@ jobs:
             local bg_img="$4"
             local bg_color="$5"
             local out_file="$6"
+
+            if [ ! -s "$audio_file" ]; then
+              echo "ERROR: Missing or empty voice file: $audio_file"
+              exit 1
+            fi
 
             local overlay_file="work/overlay_${slug}.png"
             local date_label
@@ -142,12 +150,6 @@ jobs:
                 "$out_file"
             fi
           }
-
-          for slug in gold_rate rasi_palan daily_trend; do
-            if [ ! -f "work/${slug}.mp3" ]; then
-              ffmpeg -y -f lavfi -i "sine=frequency=440:duration=18" -c:a libmp3lame -b:a 128k "work/${slug}.mp3"
-            fi
-          done
 
           render_short "gold_rate" "இன்றைய தங்கம் விலை" "work/gold_rate.mp3" "assets/gold.jpg" "#2b1d0e" "out/gold_rate.mp4"
           render_short "rasi_palan" "இன்றைய ராசிபலன்" "work/rasi_palan.mp3" "assets/rasi.jpg" "#141838" "out/rasi_palan.mp4"
