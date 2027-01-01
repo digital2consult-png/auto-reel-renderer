@@ -6,36 +6,41 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-shorts:
     runs-on: ubuntu-latest
-    env:
-      FONT_PATH: /usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
+          set -e
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil fonts-noto-core fonts-noto-cjk fonts-dejavu-core
-          if [ ! -f "$FONT_PATH" ]; then
-            sudo apt-get install -y fonts-noto-extra
-            FONT_PATH="$(find /usr/share/fonts -name '*Tamil*Bold*.ttf' -o -name '*Tamil*.ttf' | head -n 1)"
-            echo "FONT_PATH=$FONT_PATH" >> "$GITHUB_ENV"
+          sudo apt-get install -y ffmpeg python3-pil fonts-noto-core fonts-noto-extra fonts-dejavu-core fontconfig
+          TAMIL_FONT="$(fc-match -f '%{file}' ':lang=ta' 2>/dev/null || true)"
+          if [ -z "$TAMIL_FONT" ] || [ ! -f "$TAMIL_FONT" ]; then
+            TAMIL_FONT="$(find /usr/share/fonts -iname '*tamil*.ttf' -o -iname '*noto*tamil*.ttc' | head -n 1 || true)"
           fi
+          echo "Using Tamil font: ${TAMIL_FONT:-none}"
+          echo "FONT_PATH=${TAMIL_FONT}" >> "$GITHUB_ENV"
 
       - name: Prepare scripts and overlay
         run: |
+          set -e
           mkdir -p work out assets
           cat << 'EOF' > work/make_overlay.py
           import os
           import sys
           from PIL import Image, ImageDraw, ImageFont
 
-          out_png, title, date_str, font_path = sys.argv[1:5]
+          out_png = sys.argv[1]
+          title = sys.argv[2] if len(sys.argv) > 2 else ""
+          date_str = sys.argv[3] if len(sys.argv) > 3 else "01-01-2027"
+          font_path = sys.argv[4] if len(sys.argv) > 4 else ""
+
           W, H = 1080, 1920
           img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
           draw = ImageDraw.Draw(img)
@@ -68,26 +73,26 @@ jobs:
           date_clean = safe_ascii_date(date_str)
           latin_font_path = pick_latin_font()
 
-          f_title = load_font(font_path, 78)
+          f_title = load_font(font_path, 76)
           f_date = load_font(latin_font_path, 52)
 
-          draw.rounded_rectangle([48, 170, 1032, 345], radius=36, fill=(0, 0, 0, 210))
-          draw.rounded_rectangle([260, 1570, 820, 1690], radius=30, fill=(0, 0, 0, 205))
+          draw.rounded_rectangle([48, 170, 1032, 345], radius=36, fill=(0, 0, 0, 215))
+          draw.rounded_rectangle([260, 1570, 820, 1690], radius=30, fill=(0, 0, 0, 210))
 
           bbox_t = draw.textbbox((0, 0), title_clean, font=f_title)
           tw = bbox_t[2] - bbox_t[0]
           if tw > 940:
-              f_title = load_font(font_path, 62)
+              f_title = load_font(font_path, 60)
               bbox_t = draw.textbbox((0, 0), title_clean, font=f_title)
               tw = bbox_t[2] - bbox_t[0]
 
-          tx = (W - tw) / 2
+          tx = max(60, (W - tw) / 2)
           draw.text((tx + 3, 223), title_clean, font=f_title, fill=(0, 0, 0, 255))
           draw.text((tx, 220), title_clean, font=f_title, fill=(255, 255, 255, 255))
 
           bbox_d = draw.textbbox((0, 0), date_clean, font=f_date)
           dw = bbox_d[2] - bbox_d[0]
-          dx = (W - dw) / 2
+          dx = max(270, (W - dw) / 2)
           draw.text((dx, 1598), date_clean, font=f_date, fill=(255, 213, 79, 255))
 
           img.save(out_png)
@@ -110,7 +115,7 @@ jobs:
             local date_label
             date_label="$(TZ='Asia/Kolkata' date +'%d-%m-%Y')"
 
-            python3 work/make_overlay.py "$overlay_file" "$title" "$date_label" "$FONT_PATH"
+            python3 work/make_overlay.py "$overlay_file" "$title" "$date_label" "${FONT_PATH:-}"
 
             local dur
             dur="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$audio_file" 2>/dev/null || echo "20")"
@@ -138,10 +143,9 @@ jobs:
             fi
           }
 
-          # Ensure dummy audio exists only if your fetch step did not generate it
           for slug in gold_rate rasi_palan daily_trend; do
             if [ ! -f "work/${slug}.mp3" ]; then
-              ffmpeg -y -f lavfi -i "sine=frequency=440:duration=18" -c:a aac -b:a 128k "work/${slug}.mp3"
+              ffmpeg -y -f lavfi -i "sine=frequency=440:duration=18" -c:a libmp3lame -b:a 128k "work/${slug}.mp3"
             fi
           done
 
