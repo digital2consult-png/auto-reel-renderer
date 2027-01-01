@@ -19,7 +19,8 @@ jobs:
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil fonts-noto-core fonts-noto-extra fonts-dejavu-core fontconfig
+          sudo apt-get install -y ffmpeg python3-pil python3-pip fonts-noto-core fonts-noto-extra fonts-dejavu-core fontconfig
+          pip install --break-system-packages edge-tts gTTS
           TAMIL_FONT="$(fc-match -f '%{file}' ':lang=ta' 2>/dev/null || true)"
           if [ -z "$TAMIL_FONT" ] || [ ! -f "$TAMIL_FONT" ]; then
             TAMIL_FONT="$(find /usr/share/fonts -iname '*tamil*.ttf' -o -iname '*noto*tamil*.ttc' | head -n 1 || true)"
@@ -98,8 +99,36 @@ jobs:
           img.save(out_png)
           EOF
 
-      # உங்க பழைய repo-ல news fetch / TTS audio உருவாக்குற step இருந்தா,
-      # அதை இந்த இடத்துல (Generate Shorts-க்கு முன்னாடி) அப்படியே வச்சுக்கோங்க.
+      - name: Generate Tamil Voice (TTS)
+        shell: bash
+        run: |
+          set -e
+          DATE_LABEL="$(TZ='Asia/Kolkata' date +'%d-%m-%Y')"
+
+          gen_tts() {
+            local out_mp3="$1"
+            local text="$2"
+            rm -f "$out_mp3"
+
+            if edge-tts --voice ta-IN-ValluvarNeural --text "$text" --write-media "$out_mp3" 2>/dev/null && [ -s "$out_mp3" ]; then
+              return 0
+            fi
+
+            python3 - <<PY
+          from gtts import gTTS
+          tts = gTTS(text="""$text""", lang="ta")
+          tts.save("$out_mp3")
+          PY
+
+            if [ ! -s "$out_mp3" ]; then
+              echo "ERROR: TTS failed for $out_mp3"
+              exit 1
+            fi
+          }
+
+          gen_tts "work/gold_rate.mp3" "${DATE_LABEL} சென்னை தங்கம் விலை நிலவரம். இன்றைய ஏற்ற இறக்கத்தை ஷார்ட்டா தெரிஞ்சுக்கோங்க."
+          gen_tts "work/rasi_palan.mp3" "${DATE_LABEL} இன்றைய ராசிபலன். 12 ராசிகளுக்கும் முக்கியமான பலன்கள் இதோ."
+          gen_tts "work/daily_trend.mp3" "${DATE_LABEL} இன்றைய முக்கிய ட்ரெண்டிங் செய்தி. உடனுக்குடன் தெரிஞ்சுக்கோங்க."
 
       - name: Generate Shorts
         shell: bash
