@@ -28,18 +28,18 @@ jobs:
           echo "Using Tamil font: ${TAMIL_FONT:-none}"
           echo "FONT_PATH=${TAMIL_FONT}" >> "$GITHUB_ENV"
 
-      - name: Prepare scripts and backgrounds
+      - name: Prepare scripts, cards, and backgrounds
         run: |
           set -e
           mkdir -p work out assets
 
           cat << 'EOF' > work/fetch_scripts.py
+          import datetime
           import os
           import re
-          import datetime
           from zoneinfo import ZoneInfo
-          import requests
           import feedparser
+          import requests
           from bs4 import BeautifulSoup
 
           now_ist = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
@@ -50,10 +50,6 @@ jobs:
                   "https://www.goodreturns.in/rss/gold-rates-india-rss.xml",
                   "https://news.google.com/rss/search?q=chennai+gold+rate+today&hl=ta&gl=IN&ceid=IN:ta",
               ],
-              "rasi": [
-                  "https://news.google.com/rss/search?q=tamil+rasi+palan+today&hl=ta&gl=IN&ceid=IN:ta",
-                  "https://www.dinamani.com/rss/rasi-palan.xml",
-              ],
               "trend": [
                   "https://feeds.feedburner.com/ndtvtamil-latest",
                   "https://www.dinamani.com/rss/latest-news.xml",
@@ -62,23 +58,39 @@ jobs:
           }
 
           RASI_LIST = [
-              ("மேஷம்", "இன்று முயற்சிகளில் முன்னேற்றம் கிடைக்கும்."),
-              ("ரிஷபம்", "நிதி விஷயங்களில் கவனமும் பொறுமையும் தேவை."),
-              ("மிதுனம்", "புதிய தொடர்புகளால் ஆதாயம் உண்டாகும்."),
-              ("கடகம்", "குடும்பத்தில் மகிழ்ச்சியும் அமைதியும் நிலவும்."),
-              ("சிம்மம்", "வேலையில் பாராட்டும் மதிப்பும் உயரும்."),
-              ("கன்னி", "திட்டமிட்ட காரியங்கள் வெற்றியாகும்."),
-              ("துலாம்", "பயணங்கள் மூலம் அனுகூலமான தகவல் வரும்."),
-              ("விருச்சிகம்", "எடுத்த முடிவில் உறுதியாக நிற்பது நல்லது."),
-              ("தனுசு", "செலவுகளை கட்டுப்படுத்தி சேமிப்பில் கவனம் செலுத்துங்கள்."),
-              ("மகரம்", "மேலதிகாரிகளின் ஆதரவு கிடைக்கும் நாள்."),
-              ("கும்பம்", "நண்பர்களின் உதவி மூலம் காரியம் கைகூடும்."),
-              ("மீனம்", "ஆன்மீக சிந்தனையும் மனநிறைவும் அதிகரிக்கும்."),
+              ("மேஷம்", "முயற்சி வெற்றி"),
+              ("ரிஷபம்", "நிதி கவனம்"),
+              ("மிதுனம்", "புதிய தொடர்பு"),
+              ("கடகம்", "குடும்ப அமைதி"),
+              ("சிம்மம்", "பணி உயர்வு"),
+              ("கன்னி", "திட்டம் நிறைவு"),
+              ("துலாம்", "பயண ஆதாயம்"),
+              ("விருச்சிகம்", "உறுதி தேவை"),
+              ("தனுசு", "சேமிப்பு முக்கியம்"),
+              ("மகரம்", "ஆதரவு கிடைக்கும்"),
+              ("கும்பம்", "நட்பு உதவி"),
+              ("மீனம்", "மனநிறைவு"),
           ]
 
-          def clean_text(raw):
+          JUNK_PATTERNS = [
+              r"gold rate today in.*",
+              r"\b(14k|18k|22k|24k)\b",
+              r"goodreturns",
+              r"மாலை மலர்",
+              r"தினமணி",
+              r"google news",
+              r"\|.*",
+              r"- .*",
+          ]
+
+          def clean_headline(raw):
               txt = BeautifulSoup(raw or "", "html.parser").get_text(" ", strip=True)
-              txt = re.sub(r"\s+", " ", txt).strip()
+              txt = re.sub(r"https?://\S+", "", txt)
+              for pat in JUNK_PATTERNS:
+                  txt = re.sub(pat, "", txt, flags=re.IGNORECASE)
+              txt = re.sub(r"\s+", " ", txt).strip(" .:-")
+              if len(txt) > 95:
+                  txt = txt[:92].rsplit(" ", 1)[0] + "..."
               return txt
 
           def fetch_headlines(urls, limit=3):
@@ -90,10 +102,12 @@ jobs:
                       if resp.status_code != 200:
                           continue
                       feed = feedparser.parse(resp.content)
-                      for entry in feed.entries[:limit]:
-                          title = clean_text(entry.get("title", ""))
-                          if title and title not in items:
+                      for entry in feed.entries[:8]:
+                          title = clean_headline(entry.get("title", ""))
+                          if len(title) >= 12 and title not in items:
                               items.append(title)
+                          if len(items) >= limit:
+                              break
                       if len(items) >= limit:
                           break
                   except Exception:
@@ -101,43 +115,60 @@ jobs:
               return items[:limit]
 
           gold_items = fetch_headlines(RSS_FEEDS["gold"], limit=2)
-          if gold_items:
+          gold_rates = []
+          for it in gold_items:
+              m = re.findall(r"(?:₹|rs\.?|inr)?\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?", it, flags=re.IGNORECASE)
+              gold_rates.extend(m[:2])
+
+          if gold_rates:
+              rates_txt = ", ".join(gold_rates[:3])
               gold_script = (
                   f"{date_str} சென்னை தங்கம் விலை அப்டேட். "
-                  + " ".join(gold_items)
-                  + " வாங்குவதற்கு முன் உள்ளூர் நகைக்கடையில் உறுதி செய்து கொள்ளுங்கள்."
+                  f"குறிப்பிடப்படும் விலை நிலவரம் {rates_txt}. "
+                  "வாங்குவதற்கு முன் உள்ளூர் நகைக்கடையில் உறுதி செய்து கொள்ளுங்கள்."
               )
+              gold_cards = [f"தேதி: {date_str}", f"கவனிக்கப்பட்ட எண்கள்: {rates_txt}", "உள்ளூர் கடையில் உறுதி செய்க"]
           else:
               gold_script = (
                   f"{date_str} சென்னை தங்கம் விலை நிலவரம். "
-                  "இன்றைய RSS தரவு தற்காலிகமாக கிடைக்கவில்லை; 22 மற்றும் 24 காரட் விலைகளை உள்ளூர் கடையில் சரிபார்க்கவும்."
+                  "இன்று RSS-ல் நேரடி ரூபாய் மதிப்பு கிடைக்கவில்லை. "
+                  "22 மற்றும் 24 காரட் விலைகளை உள்ளூர் கடையில் சரிபார்க்கவும்."
               )
+              gold_cards = [f"தேதி: {date_str}", "நேரடி விலை: RSS-ல் இல்லை", "22K / 24K கடையில் சரிபார்க்கவும்"]
 
-          rasi_items = fetch_headlines(RSS_FEEDS["rasi"], limit=2)
-          rasi_lines = [f"{name}: {note}" for name, note in RASI_LIST]
-          rasi_script = f"{date_str} இன்றைய 12 ராசி பலன். " + " ".join(rasi_lines)
-          if rasi_items:
-              rasi_script += " கூடுதல் குறிப்பு: " + rasi_items[0]
+          rasi_lines = [f"{name} {note}" for name, note in RASI_LIST]
+          rasi_script = (
+              f"{date_str} 12 ராசி பலன். "
+              + ". ".join(rasi_lines)
+              + ". நிறைவாகிறது."
+          )
+          rasi_cards = [
+              "மேஷம் - மீனம் (12 ராசி)",
+              "60 வினாடி சுருக்கப் பலன்",
+              "முக்கிய முடிவுகளில் கவனம்",
+          ]
 
           trend_items = fetch_headlines(RSS_FEEDS["trend"], limit=3)
           if trend_items:
               trend_script = (
-                  f"{date_str} இன்றைய முக்கிய செய்திகள். "
-                  + " ".join(f"{i+1}. {t}." for i, t in enumerate(trend_items))
+                  f"{date_str} முக்கிய செய்திகள். "
+                  + ". ".join(f"{i+1}. {t}" for i, t in enumerate(trend_items))
+                  + "."
               )
+              trend_cards = [f"{i+1}. {t[:42]}" for i, t in enumerate(trend_items)]
           else:
-              trend_script = (
-                  f"{date_str} இன்றைய முக்கிய செய்திகள். "
-                  "தமிழகம் மற்றும் இந்தியாவின் முக்கிய அப்டேட்களை தொடர்ந்து கவனியுங்கள்."
-              )
+              trend_script = f"{date_str} முக்கிய செய்திகள். இன்றைய அப்டேட்களை கவனியுங்கள்."
+              trend_cards = [f"தேதி: {date_str}", "முக்கிய செய்தித் தொகுப்பு", "தொடர்ந்து இணைந்திருங்கள்"]
 
-          os.makedirs("work", exist_ok=True)
-          with open("work/gold_rate.txt", "w", encoding="utf-8") as f:
-              f.write(gold_script)
-          with open("work/rasi_palan.txt", "w", encoding="utf-8") as f:
-              f.write(rasi_script)
-          with open("work/daily_trend.txt", "w", encoding="utf-8") as f:
-              f.write(trend_script)
+          def write_pack(slug, script, cards):
+              with open(f"work/{slug}.txt", "w", encoding="utf-8") as f:
+                  f.write(script.strip())
+              with open(f"work/{slug}_cards.txt", "w", encoding="utf-8") as f:
+                  f.write("\n".join(cards[:3]))
+
+          write_pack("gold_rate", gold_script, gold_cards)
+          write_pack("rasi_palan", rasi_script, rasi_cards)
+          write_pack("daily_trend", trend_script, trend_cards)
           EOF
 
           python3 work/fetch_scripts.py
@@ -158,14 +189,12 @@ jobs:
           c_bg, c_mid, c_hi = palettes.get(theme, palettes["trend"])
 
           img = Image.new("RGB", (W, H), c_bg)
-          draw = ImageDraw.Draw(img, "RGBA")
-
           for y in range(0, H, 8):
               t = y / H
               r = int(c_bg[0] * (1 - t) + c_mid[0] * 0.45 * t)
               g = int(c_bg[1] * (1 - t) + c_mid[1] * 0.45 * t)
               b = int(c_bg[2] * (1 - t) + c_mid[2] * 0.45 * t)
-              draw.rectangle([0, y, W, y + 8], fill=(r, g, b))
+              ImageDraw.Draw(img).rectangle([0, y, W, y + 8], fill=(r, g, b))
 
           for cx, cy, rad, col in [
               (320, 680, 520, (*c_mid, 95)),
@@ -173,32 +202,20 @@ jobs:
               (675, 1850, 620, (*c_mid, 85)),
           ]:
               ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-              od = ImageDraw.Draw(ov)
-              od.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=col)
+              ImageDraw.Draw(ov).ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=col)
               ov = ov.filter(ImageFilter.GaussianBlur(140))
               img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
           draw = ImageDraw.Draw(img, "RGBA")
-          for i in range(18):
-              y0 = 420 + i * 95
-              draw.rounded_rectangle([140, y0, W - 140, y0 + 58], radius=24, fill=(255, 255, 255, 18))
+          for i in range(14):
+              y0 = 460 + i * 110
+              draw.rounded_rectangle([160, y0, W - 160, y0 + 54], radius=24, fill=(255, 255, 255, 16))
 
-          if theme == "gold":
-              for row in range(3):
-                  for col in range(2):
-                      x0 = 230 + col * 470
-                      y0 = 760 + row * 310
-                      draw.rounded_rectangle([x0, y0, x0 + 400, y0 + 210], radius=28, fill=(255, 205, 65, 55), outline=(255, 235, 150, 130), width=4)
-          elif theme == "rasi":
-              draw.ellipse([235, 660, 1115, 1540], outline=(150, 220, 255, 120), width=6)
-              draw.ellipse([365, 790, 985, 1410], outline=(255, 215, 110, 110), width=4)
-          else:
-              pts = []
-              for k in range(12):
-                  px = 160 + k * 93
-                  py = 1480 - int(260 * math.sin(k * 0.55)) - k * 28
-                  pts.append((px, py))
-              draw.line(pts, fill=(255, 180, 90, 170), width=12)
+          if theme == "rasi":
+              draw.ellipse([275, 720, 1075, 1520], outline=(150, 220, 255, 95), width=5)
+          elif theme == "trend":
+              pts = [(180 + k * 90, 1420 - int(220 * math.sin(k * 0.55)) - k * 22) for k in range(12)]
+              draw.line(pts, fill=(255, 180, 90, 140), width=10)
 
           img.save(out_jpg, quality=92)
           EOF
@@ -212,11 +229,7 @@ jobs:
           import sys
           from PIL import Image, ImageDraw, ImageFont
 
-          out_png = sys.argv[1]
-          title = sys.argv[2] if len(sys.argv) > 2 else ""
-          date_str = sys.argv[3] if len(sys.argv) > 3 else "01-01-2027"
-          font_path = sys.argv[4] if len(sys.argv) > 4 else ""
-
+          out_png, title, date_str, font_path, cards_file = sys.argv[1:6]
           W, H = 1080, 1920
           img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
           draw = ImageDraw.Draw(img)
@@ -224,7 +237,6 @@ jobs:
           LATIN_FALLBACKS = [
               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
           ]
 
           def pick_latin_font():
@@ -247,29 +259,40 @@ jobs:
 
           title_clean = title.replace("&", "மற்றும்").strip()
           date_clean = safe_ascii_date(date_str)
-          latin_font_path = pick_latin_font()
+          f_title = load_font(font_path, 74)
+          f_card = load_font(font_path, 48)
+          f_date = load_font(pick_latin_font(), 50)
 
-          f_title = load_font(font_path, 76)
-          f_date = load_font(latin_font_path, 52)
-
-          draw.rounded_rectangle([48, 170, 1032, 345], radius=36, fill=(0, 0, 0, 215))
-          draw.rounded_rectangle([260, 1570, 820, 1690], radius=30, fill=(0, 0, 0, 210))
+          draw.rounded_rectangle([48, 160, 1032, 330], radius=36, fill=(0, 0, 0, 220))
+          draw.rounded_rectangle([260, 1600, 820, 1715], radius=30, fill=(0, 0, 0, 215))
 
           bbox_t = draw.textbbox((0, 0), title_clean, font=f_title)
           tw = bbox_t[2] - bbox_t[0]
-          if tw > 940:
-              f_title = load_font(font_path, 60)
+          if tw > 920:
+              f_title = load_font(font_path, 58)
               bbox_t = draw.textbbox((0, 0), title_clean, font=f_title)
               tw = bbox_t[2] - bbox_t[0]
-
           tx = max(60, (W - tw) / 2)
-          draw.text((tx + 3, 223), title_clean, font=f_title, fill=(0, 0, 0, 255))
-          draw.text((tx, 220), title_clean, font=f_title, fill=(255, 255, 255, 255))
+          draw.text((tx, 205), title_clean, font=f_title, fill=(255, 255, 255, 255))
+
+          cards = []
+          if cards_file and os.path.isfile(cards_file):
+              with open(cards_file, "r", encoding="utf-8") as f:
+                  cards = [line.strip() for line in f if line.strip()][:3]
+
+          y_positions = [560, 830, 1100]
+          for idx, line in enumerate(cards):
+              y0 = y_positions[idx]
+              draw.rounded_rectangle([72, y0, 1008, y0 + 185], radius=28, fill=(10, 12, 20, 205), outline=(255, 213, 79, 140), width=3)
+              bb = draw.textbbox((0, 0), line, font=f_card)
+              lw = bb[2] - bb[0]
+              lx = max(105, (W - lw) / 2)
+              draw.text((lx, y0 + 62), line, font=f_card, fill=(255, 248, 225, 255))
 
           bbox_d = draw.textbbox((0, 0), date_clean, font=f_date)
           dw = bbox_d[2] - bbox_d[0]
-          dx = max(270, (W - dw) / 2)
-          draw.text((dx, 1598), date_clean, font=f_date, fill=(255, 213, 79, 255))
+          dx = max(275, (W - dw) / 2)
+          draw.text((dx, 1626), date_clean, font=f_date, fill=(255, 213, 79, 255))
 
           img.save(out_png)
           EOF
@@ -281,16 +304,12 @@ jobs:
 
           gen_tts_from_file() {
             local slug="$1"
+            local rate="$2"
             local txt_file="work/${slug}.txt"
             local out_mp3="work/${slug}.mp3"
 
-            if [ ! -s "$txt_file" ]; then
-              echo "ERROR: Missing script file $txt_file"
-              exit 1
-            fi
-
             rm -f "$out_mp3"
-            if edge-tts --voice ta-IN-PallaviNeural --file "$txt_file" --write-media "$out_mp3" 2>/dev/null && [ -s "$out_mp3" ]; then
+            if edge-tts --voice ta-IN-PallaviNeural --rate="$rate" --file "$txt_file" --write-media "$out_mp3" 2>/dev/null && [ -s "$out_mp3" ]; then
               return 0
             fi
 
@@ -298,19 +317,13 @@ jobs:
           from gtts import gTTS
           with open("$txt_file", "r", encoding="utf-8") as f:
               text = f.read().strip()
-          tts = gTTS(text=text[:1500], lang="ta", slow=False)
-          tts.save("$out_mp3")
+          gTTS(text=text[:900], lang="ta", slow=False).save("$out_mp3")
           PY
-
-            if [ ! -s "$out_mp3" ]; then
-              echo "ERROR: TTS failed for $out_mp3"
-              exit 1
-            fi
           }
 
-          gen_tts_from_file "gold_rate"
-          gen_tts_from_file "rasi_palan"
-          gen_tts_from_file "daily_trend"
+          gen_tts_from_file "gold_rate" "+10%"
+          gen_tts_from_file "rasi_palan" "+22%"
+          gen_tts_from_file "daily_trend" "+12%"
 
       - name: Generate Shorts
         shell: bash
@@ -322,49 +335,31 @@ jobs:
             local title="$2"
             local audio_file="$3"
             local bg_img="$4"
-            local bg_color="$5"
-            local out_file="$6"
-
-            if [ ! -s "$audio_file" ]; then
-              echo "ERROR: Missing or empty voice file: $audio_file"
-              exit 1
-            fi
+            local out_file="$5"
+            local max_dur="$6"
 
             local overlay_file="work/overlay_${slug}.png"
+            local cards_file="work/${slug}_cards.txt"
             local date_label
             date_label="$(TZ='Asia/Kolkata' date +'%d-%m-%Y')"
 
-            python3 work/make_overlay.py "$overlay_file" "$title" "$date_label" "${FONT_PATH:-}"
+            python3 work/make_overlay.py "$overlay_file" "$title" "$date_label" "${FONT_PATH:-}" "$cards_file"
 
-            local dur
-            dur="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$audio_file" 2>/dev/null || echo "20")"
-            if ! awk "BEGIN {exit !($dur > 0)}"; then
-              dur="20"
-            fi
+            local fc
+            fc='[0:v]scale=1350:2400:force_original_aspect_ratio=increase,crop=1350:2400:(iw-ow)/2:(ih-oh)/2,fps=25,rotate=0.025*sin(t*0.85):ow=1350:oh=2400:fillcolor=black,crop=1080:1920:135:240+100*sin(t*0.65)[bg];[bg][1:v]overlay=0:0,format=yuv420p[v]'
 
-            if [ -n "$bg_img" ] && [ -f "$bg_img" ]; then
-              local fc
-              fc='[0:v]scale=1350:2400:force_original_aspect_ratio=increase,crop=1350:2400:(iw-ow)/2:(ih-oh)/2,fps=25,rotate=0.03*sin(t*0.9):ow=1350:oh=2400:fillcolor=black,crop=1080:1920:135:240+120*sin(t*0.7)[bg];[bg][1:v]overlay=0:0,format=yuv420p[v]'
-
-              ffmpeg -y -loop 1 -i "$bg_img" -i "$overlay_file" -i "$audio_file" \
-                -filter_complex "$fc" \
-                -map "[v]" -map 2:a:0 \
-                -c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -movflags +faststart \
-                -c:a aac -b:a 128k -ar 44100 -shortest \
-                "$out_file"
-            else
-              ffmpeg -y -f lavfi -i "color=c=${bg_color}:s=1080x1920:r=25:d=${dur}" -i "$overlay_file" -i "$audio_file" \
-                -filter_complex "[0:v][1:v]overlay=0:0,format=yuv420p[v]" \
-                -map "[v]" -map 2:a:0 \
-                -c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -movflags +faststart \
-                -c:a aac -b:a 128k -ar 44100 -shortest \
-                "$out_file"
-            fi
+            ffmpeg -y -loop 1 -i "$bg_img" -i "$overlay_file" -i "$audio_file" \
+              -filter_complex "$fc" \
+              -map "[v]" -map 2:a:0 \
+              -t "$max_dur" \
+              -c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -movflags +faststart \
+              -c:a aac -b:a 128k -ar 44100 -shortest \
+              "$out_file"
           }
 
-          render_short "gold_rate" "இன்றைய தங்கம் விலை" "work/gold_rate.mp3" "assets/gold.jpg" "#2b1d0e" "out/gold_rate.mp4"
-          render_short "rasi_palan" "இன்றைய ராசிபலன்" "work/rasi_palan.mp3" "assets/rasi.jpg" "#141838" "out/rasi_palan.mp4"
-          render_short "daily_trend" "இன்றைய ட்ரெண்டிங் செய்தி" "work/daily_trend.mp3" "assets/trend.jpg" "#2a0d12" "out/daily_trend.mp4"
+          render_short "gold_rate" "இன்றைய தங்கம் விலை" "work/gold_rate.mp3" "assets/gold.jpg" "out/gold_rate.mp4" "58"
+          render_short "rasi_palan" "இன்றைய ராசிபலன்" "work/rasi_palan.mp3" "assets/rasi.jpg" "out/rasi_palan.mp4" "58"
+          render_short "daily_trend" "இன்றைய ட்ரெண்டிங் செய்தி" "work/daily_trend.mp3" "assets/trend.jpg" "out/daily_trend.mp4" "58"
 
       - name: Upload Shorts Artifact
         uses: actions/upload-artifact@v4
