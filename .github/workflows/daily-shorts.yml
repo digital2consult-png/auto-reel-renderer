@@ -2,7 +2,7 @@ name: Daily Tamil Shorts
 
 on:
   schedule:
-    - cron: "30 1 * * *"   # ~07:04 IST
+    - cron: "30 1 * * *"   # ~07:04 IST daily
   workflow_dispatch:
 
 permissions:
@@ -99,7 +99,7 @@ jobs:
           img.save(out_png)
           EOF
 
-      - name: Generate Tamil Voice (TTS)
+      - name: Generate Tamil Ladies Voice (TTS)
         shell: bash
         run: |
           set -e
@@ -110,13 +110,13 @@ jobs:
             local text="$2"
             rm -f "$out_mp3"
 
-            if edge-tts --voice ta-IN-ValluvarNeural --text "$text" --write-media "$out_mp3" 2>/dev/null && [ -s "$out_mp3" ]; then
+            if edge-tts --voice ta-IN-PallaviNeural --text "$text" --write-media "$out_mp3" 2>/dev/null && [ -s "$out_mp3" ]; then
               return 0
             fi
 
             python3 - <<PY
           from gtts import gTTS
-          tts = gTTS(text="""$text""", lang="ta")
+          tts = gTTS(text="""$text""", lang="ta", slow=False)
           tts.save("$out_mp3")
           PY
 
@@ -126,9 +126,9 @@ jobs:
             fi
           }
 
-          gen_tts "work/gold_rate.mp3" "${DATE_LABEL} சென்னை தங்கம் விலை நிலவரம். இன்றைய ஏற்ற இறக்கத்தை ஷார்ட்டா தெரிஞ்சுக்கோங்க."
-          gen_tts "work/rasi_palan.mp3" "${DATE_LABEL} இன்றைய ராசிபலன். 12 ராசிகளுக்கும் முக்கியமான பலன்கள் இதோ."
-          gen_tts "work/daily_trend.mp3" "${DATE_LABEL} இன்றைய முக்கிய ட்ரெண்டிங் செய்தி. உடனுக்குடன் தெரிஞ்சுக்கோங்க."
+          gen_tts "work/gold_rate.mp3" "சென்னை தங்கம் விலை இன்னைக்கு ஏறிச்சா இறங்கிச்சா? ${DATE_LABEL} நிலவரத்தை ஷார்ட்டா தெரிஞ்சுக்கோங்க."
+          gen_tts "work/rasi_palan.mp3" "${DATE_LABEL} உங்க ராசிக்கு இன்னைக்கு என்ன நடக்கும்? 12 ராசியும் ஷார்ட்டா இதோ."
+          gen_tts "work/daily_trend.mp3" "இன்னைக்கு தமிழகம் மற்றும் இந்தியாவுல பரபரப்பான ஒரே செய்தி இதுதான்! ${DATE_LABEL} அப்டேட்."
 
       - name: Generate Shorts
         shell: bash
