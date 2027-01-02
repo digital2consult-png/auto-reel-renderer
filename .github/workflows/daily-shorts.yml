@@ -19,12 +19,27 @@ jobs:
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil python3-pip fonts-noto-core fonts-noto-extra fonts-dejavu-core fontconfig
+          sudo apt-get install -y ffmpeg python3-pil python3-pip fonts-noto-core fonts-noto-extra fonts-noto-cjk fonts-lohit-deva fonts-dejavu-core fontconfig
           pip install --break-system-packages edge-tts gTTS feedparser beautifulsoup4 requests
-          TAMIL_FONT="$(fc-match -f '%{file}' ':lang=ta' 2>/dev/null || true)"
-          if [ -z "$TAMIL_FONT" ] || [ ! -f "$TAMIL_FONT" ]; then
-            TAMIL_FONT="$(find /usr/share/fonts -iname '*tamil*.ttf' -o -iname '*noto*tamil*.ttc' | head -n 1 || true)"
+
+          TAMIL_FONT=""
+          for candidate in \
+            "/usr/share/fonts/truetype/noto/NotoSansTamil-Bold.ttf" \
+            "/usr/share/fonts/opentype/noto/NotoSansTamil-Bold.ttf" \
+            "/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf" \
+            "/usr/share/fonts/opentype/noto/NotoSansTamil[wght].ttf" \
+            "/usr/share/fonts/truetype/lohit-tamil/Lohit-Tamil.ttf"
+          do
+            if [ -f "$candidate" ]; then
+              TAMIL_FONT="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$TAMIL_FONT" ]; then
+            TAMIL_FONT="$(fc-list :lang=ta file | sed 's/:.*//' | head -n 1 || true)"
           fi
+
           echo "Using Tamil font: ${TAMIL_FONT:-none}"
           echo "FONT_PATH=${TAMIL_FONT}" >> "$GITHUB_ENV"
 
@@ -49,9 +64,11 @@ jobs:
                   "https://www.goodreturns.in/rss/gold-rates-india-rss.xml",
                   "https://news.google.com/rss/search?q=chennai+22k+gold+rate+today+per+gram&hl=en-IN&gl=IN&ceid=IN:en",
               ],
-              "trends": [
-                  "https://trends.google.com/trending/rss?geo=IN",
-                  "https://news.google.com/rss/search?q=trending+india+tamil&hl=ta&gl=IN&ceid=IN:ta",
+              "tn_trends": [
+                  "https://news.google.com/rss/search?q=%E0%AE%A4%E0%AE%AE%E0%AE%BF%E0%AE%B4%E0%AF%8D%E0%AE%A8%E0%AE%BE%E0%AE%9F%E0%AF%81+OR+%E0%AE%9A%E0%AF%86%E0%AE%A9%E0%AF%8D%E0%AE%A9%E0%AF%88+OR+%E0%AE%9F%E0%AF%8D%E0%AE%B0%E0%AF%86%E0%AE%A3%E0%AF%8D%E0%AE%9F%E0%AE%BF%E0%AE%99%E0%AF%8D&hl=ta&gl=IN&ceid=IN:ta",
+                  "https://news.google.com/rss?hl=ta&gl=IN&ceid=IN:ta",
+                  "https://www.dinamani.com/rss/latest-news.xml",
+                  "https://feeds.feedburner.com/ndtvtamil-latest",
               ],
           }
 
@@ -73,9 +90,20 @@ jobs:
           JUNK_PATTERNS = [
               r"goodreturns",
               r"google news",
+              r"dinamani",
+              r"தினமணி",
+              r"மாலை மலர்",
+              r"ndtv tamil",
               r"\|.*",
-              r"- .*",
+              r"\s-\s[^-]+$",
           ]
+
+          BLOCK_NON_TN = [
+              "australia", "cricket", "test match", "ashes", "bbl", "nfl", "nba", "eurovision"
+          ]
+
+          def has_tamil(s):
+              return any("\u0B80" <= ch <= "\u0BFF" for ch in s)
 
           def clean_text(raw):
               txt = BeautifulSoup(raw or "", "html.parser").get_text(" ", strip=True)
@@ -84,7 +112,7 @@ jobs:
                   txt = re.sub(pat, "", txt, flags=re.IGNORECASE)
               return re.sub(r"\s+", " ", txt).strip(" .:-")
 
-          def fetch_entries(urls, limit=5):
+          def fetch_entries(urls, limit=6):
               headers = {"User-Agent": "Mozilla/5.0"}
               out = []
               for url in urls:
@@ -93,12 +121,15 @@ jobs:
                       if r.status_code != 200:
                           continue
                       feed = feedparser.parse(r.content)
-                      for e in feed.entries[:10]:
+                      for e in feed.entries[:12]:
                           title = clean_text(e.get("title", ""))
-                          summary = clean_text(e.get("summary", ""))
-                          combined = f"{title} {summary}".strip()
-                          if combined and combined not in out:
-                              out.append(combined)
+                          if not title:
+                              continue
+                          low = title.lower()
+                          if any(b in low for b in BLOCK_NON_TN):
+                              continue
+                          if title not in out:
+                              out.append(title)
                           if len(out) >= limit:
                               break
                       if len(out) >= limit:
@@ -107,7 +138,7 @@ jobs:
                       continue
               return out[:limit]
 
-          # 1) Gold rate: valid 1g INR range (~4,000 to 25,000) only
+          # 1) Gold rate (kept working logic)
           gold_entries = fetch_entries(RSS_FEEDS["gold"], limit=6)
           valid_rates = []
           for text in gold_entries:
@@ -132,33 +163,37 @@ jobs:
               )
               gold_cards = [f"தேதி: {date_str}", "விலை: RSS-ல் இல்லை", "கடையில் சரிபார்க்கவும்"]
 
-          # 2) Rasi palan: kept untouched
+          # 2) Rasi palan (untouched)
           rasi_lines = [f"{name} {note}" for name, note in RASI_LIST]
           rasi_script = f"{date_str} 12 ராசி பலன். " + ". ".join(rasi_lines) + ". நிறைவாகிறது."
           rasi_cards = ["மேஷம் - மீனம் (12 ராசி)", "60 வினாடி சுருக்கப் பலன்", "முக்கிய முடிவுகளில் கவனம்"]
 
-          # 3) Trending keywords / search topics (no news bulletin wording)
-          trend_entries = fetch_entries(RSS_FEEDS["trends"], limit=5)
+          # 3) Tamil Nadu trending keywords only
+          tn_entries = fetch_entries(RSS_FEEDS["tn_trends"], limit=10)
+          tamil_first = [t for t in tn_entries if has_tamil(t)]
+          pool = tamil_first if tamil_first else tn_entries
+
           keywords = []
-          for item in trend_entries:
-              kw = item.split(".")[0].strip()
-              if len(kw) > 48:
-                  kw = kw[:45].rsplit(" ", 1)[0] + "..."
-              if kw and kw not in keywords:
+          for item in pool:
+              kw = re.split(r"[.!?:|]", item)[0].strip()
+              kw = re.sub(r"[^\w\s\u0B80-\u0BFF-]", "", kw).strip()
+              if len(kw) > 44:
+                  kw = kw[:41].rsplit(" ", 1)[0] + "..."
+              if len(kw) >= 4 and kw not in keywords:
                   keywords.append(kw)
               if len(keywords) == 3:
                   break
 
           if keywords:
               trend_script = (
-                  f"{date_str} இன்று அதிகம் தேடப்படும் கீவேர்டுகள். "
+                  f"{date_str} தமிழ்நாட்டில் இன்று அதிகம் தேடப்படும் கீவேர்டுகள். "
                   + ", ".join(keywords)
-                  + ". இந்த தலைப்புகள் இப்போது டிரெண்டிங்கில் உள்ளன."
+                  + ". இவை இப்போது கவனம் பெற்று வருகின்றன."
               )
               trend_cards = [f"#{i+1} {k}" for i, k in enumerate(keywords)]
           else:
-              trend_script = f"{date_str} இன்று டிரெண்டிங்கில் உள்ள தேடல் சொற்கள்."
-              trend_cards = ["#1 Trending Search", "#2 Viral Topic", "#3 Top Query"]
+              trend_script = f"{date_str} தமிழ்நாட்டில் இன்று டிரெண்டிங்கில் உள்ள தேடல் சொற்கள்."
+              trend_cards = ["#1 சென்னை டிரெண்ட்", "#2 தமிழ்நாடு அப்டேட்", "#3 தேடல் சொற்கள்"]
 
           def write_pack(slug, script, cards):
               with open(f"work/{slug}.txt", "w", encoding="utf-8") as f:
@@ -253,15 +288,27 @@ jobs:
                       pass
               return ImageFont.load_default()
 
-          def fit_text(text, font_path, max_w, start_size, min_size=28):
+          def sanitize_display_text(text, primary_font_path):
+              # Keep Tamil block, ASCII printable, rupee sign, and common punctuation; replace unsupported symbols
+              out = []
+              for ch in text:
+                  code = ord(ch)
+                  if (0x0B80 <= code <= 0x0BFF) or (32 <= code <= 126) or ch == "₹":
+                      out.append(ch)
+                  elif ch in "–—":
+                      out.append("-")
+              cleaned = "".join(out).strip()
+              return cleaned if cleaned else "Tamil Trend"
+
+          def fit_text(text, fpath, max_w, start_size, min_size=28):
               size = start_size
               while size >= min_size:
-                  f = load_font(font_path, size)
+                  f = load_font(fpath, size)
                   bb = draw.textbbox((0, 0), text, font=f)
                   if (bb[2] - bb[0]) <= max_w:
                       return f, (bb[2] - bb[0])
                   size -= 2
-              f = load_font(font_path, min_size)
+              f = load_font(fpath, min_size)
               bb = draw.textbbox((0, 0), text, font=f)
               return f, (bb[2] - bb[0])
 
@@ -269,7 +316,7 @@ jobs:
               cleaned = "".join(ch for ch in s if ch.isdigit() or ch in "-./ ")
               return cleaned.strip() or "02-01-2027"
 
-          title_clean = title.replace("&", "மற்றும்").strip()
+          title_clean = sanitize_display_text(title.replace("&", "மற்றும்"), font_path)
           date_clean = safe_ascii_date(date_str)
 
           draw.rounded_rectangle([48, 160, 1032, 330], radius=36, fill=(0, 0, 0, 220))
@@ -282,7 +329,7 @@ jobs:
           cards = []
           if cards_file and os.path.isfile(cards_file):
               with open(cards_file, "r", encoding="utf-8") as f:
-                  cards = [line.strip() for line in f if line.strip()][:3]
+                  cards = [sanitize_display_text(line, font_path) for line in f if line.strip()][:3]
 
           y_positions = [560, 830, 1100]
           for idx, line in enumerate(cards):
@@ -369,7 +416,7 @@ jobs:
 
           render_short "gold_rate" "இன்றைய தங்கம் விலை" "work/gold_rate.mp3" "assets/gold.jpg" "out/gold_rate.mp4" "58"
           render_short "rasi_palan" "இன்றைய ராசிபலன்" "work/rasi_palan.mp3" "assets/rasi.jpg" "out/rasi_palan.mp4" "58"
-          render_short "daily_trend" "இன்றைய ட்ரெண்டிங் கீவேர்ட்" "work/daily_trend.mp3" "assets/trend.jpg" "out/daily_trend.mp4" "58"
+          render_short "daily_trend" "தமிழ்நாடு டிரெண்டிங் கீவேர்டு" "work/daily_trend.mp3" "assets/trend.jpg" "out/daily_trend.mp4" "58"
 
       - name: Upload Shorts Artifact
         uses: actions/upload-artifact@v4
