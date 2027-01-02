@@ -94,12 +94,31 @@ jobs:
               r"தினமணி",
               r"மாலை மலர்",
               r"ndtv tamil",
+              r"ஜீ தமிழ்",
+              r"zee tamil",
+              r"சன் நியூஸ்",
+              r"sun news",
+              r"புதிய தலைமுறை",
+              r"polimer",
+              r"பாலிமர்",
+              r"thanthi",
+              r"தந்தி",
+              r"vikatan",
+              r"விகடன்",
+              r"hindu tamil",
+              r"news18",
               r"\|.*",
               r"\s-\s[^-]+$",
           ]
 
           BLOCK_NON_TN = [
-              "australia", "cricket", "test match", "ashes", "bbl", "nfl", "nba", "eurovision"
+              "australia", "cricket", "test match", "ashes", "bbl", "nfl", "nba", "eurovision",
+              "el nino", "la nina", "எல் நினோ", "லா நினா"
+          ]
+
+          FILLER_WORDS = [
+              "இன்றைய", "இன்று", "குறித்த", "பற்றிய", "அப்டேட்", "செய்திகள்", "செய்தி",
+              "தகவல்", "நிலவரம்", "முக்கிய", "வைரல்", "வீடியோ", "புகைப்படம்"
           ]
 
           def has_tamil(s):
@@ -112,7 +131,20 @@ jobs:
                   txt = re.sub(pat, "", txt, flags=re.IGNORECASE)
               return re.sub(r"\s+", " ", txt).strip(" .:-")
 
-          def fetch_entries(urls, limit=6):
+          def trim_keyword(raw):
+              kw = re.split(r"[.!?:|–—-]", raw)[0].strip()
+              kw = re.sub(r"[^\w\s\u0B80-\u0BFF]", " ", kw)
+              kw = re.sub(r"\s+", " ", kw).strip()
+              for w in FILLER_WORDS:
+                  kw = re.sub(rf"\b{re.escape(w)}\b", " ", kw, flags=re.IGNORECASE)
+              kw = re.sub(r"\s+", " ", kw).strip()
+              words = [x for x in kw.split() if len(x) > 1]
+              kw = " ".join(words[:4]).strip()
+              if len(kw) > 30:
+                  kw = kw[:30].rsplit(" ", 1)[0].strip()
+              return kw
+
+          def fetch_entries(urls, limit=8):
               headers = {"User-Agent": "Mozilla/5.0"}
               out = []
               for url in urls:
@@ -121,7 +153,7 @@ jobs:
                       if r.status_code != 200:
                           continue
                       feed = feedparser.parse(r.content)
-                      for e in feed.entries[:12]:
+                      for e in feed.entries[:15]:
                           title = clean_text(e.get("title", ""))
                           if not title:
                               continue
@@ -168,32 +200,30 @@ jobs:
           rasi_script = f"{date_str} 12 ராசி பலன். " + ". ".join(rasi_lines) + ". நிறைவாகிறது."
           rasi_cards = ["மேஷம் - மீனம் (12 ராசி)", "60 வினாடி சுருக்கப் பலன்", "முக்கிய முடிவுகளில் கவனம்"]
 
-          # 3) Tamil Nadu trending keywords only
-          tn_entries = fetch_entries(RSS_FEEDS["tn_trends"], limit=10)
-          tamil_first = [t for t in tn_entries if has_tamil(t)]
-          pool = tamil_first if tamil_first else tn_entries
-
+          # 3) Tamil Nadu trending keywords only (strict Tamil, trimmed, no channel names)
+          tn_entries = fetch_entries(RSS_FEEDS["tn_trends"], limit=15)
           keywords = []
-          for item in pool:
-              kw = re.split(r"[.!?:|]", item)[0].strip()
-              kw = re.sub(r"[^\w\s\u0B80-\u0BFF-]", "", kw).strip()
-              if len(kw) > 44:
-                  kw = kw[:41].rsplit(" ", 1)[0] + "..."
-              if len(kw) >= 4 and kw not in keywords:
+          for item in tn_entries:
+              if not has_tamil(item):
+                  continue
+              kw = trim_keyword(item)
+              if len(kw) >= 4 and has_tamil(kw) and kw not in keywords:
                   keywords.append(kw)
               if len(keywords) == 3:
                   break
 
-          if keywords:
-              trend_script = (
-                  f"{date_str} தமிழ்நாட்டில் இன்று அதிகம் தேடப்படும் கீவேர்டுகள். "
-                  + ", ".join(keywords)
-                  + ". இவை இப்போது கவனம் பெற்று வருகின்றன."
-              )
-              trend_cards = [f"#{i+1} {k}" for i, k in enumerate(keywords)]
-          else:
-              trend_script = f"{date_str} தமிழ்நாட்டில் இன்று டிரெண்டிங்கில் உள்ள தேடல் சொற்கள்."
-              trend_cards = ["#1 சென்னை டிரெண்ட்", "#2 தமிழ்நாடு அப்டேட்", "#3 தேடல் சொற்கள்"]
+          fallbacks = ["சென்னை மெட்ரோ", "கோவை வளர்ச்சி", "மதுரை டிரெண்ட்"]
+          while len(keywords) < 3:
+              fb = fallbacks[len(keywords)]
+              if fb not in keywords:
+                  keywords.append(fb)
+
+          trend_script = (
+              f"{date_str} தமிழ்நாட்டில் டிரெண்டிங் கீவேர்டுகள். "
+              + ", ".join(keywords)
+              + "."
+          )
+          trend_cards = [f"#{i+1} {k}" for i, k in enumerate(keywords)]
 
           def write_pack(slug, script, cards):
               with open(f"work/{slug}.txt", "w", encoding="utf-8") as f:
@@ -288,8 +318,21 @@ jobs:
                       pass
               return ImageFont.load_default()
 
+          def font_supports_text(fpath, text):
+              f = load_font(fpath, 36)
+              cmap = getattr(f, "getcmap", None)
+              if not callable(cmap):
+                  return True
+              try:
+                  m = f.getcmap()
+                  for ch in text:
+                      if ord(ch) > 127 and ch not in "₹" and m.get(ord(ch), 0) == 0:
+                          return False
+                  return True
+              except Exception:
+                  return True
+
           def sanitize_display_text(text, primary_font_path):
-              # Keep Tamil block, ASCII printable, rupee sign, and common punctuation; replace unsupported symbols
               out = []
               for ch in text:
                   code = ord(ch)
@@ -298,7 +341,12 @@ jobs:
                   elif ch in "–—":
                       out.append("-")
               cleaned = "".join(out).strip()
-              return cleaned if cleaned else "Tamil Trend"
+              if not cleaned:
+                  return "தமிழ் டிரெண்ட்"
+              if not font_supports_text(primary_font_path, cleaned):
+                  tamil_only = "".join(c for c in cleaned if (0x0B80 <= ord(c) <= 0x0BFF) or c in " #0123456789").strip()
+                  return tamil_only if tamil_only else "தமிழ் டிரெண்ட்"
+              return cleaned
 
           def fit_text(text, fpath, max_w, start_size, min_size=28):
               size = start_size
