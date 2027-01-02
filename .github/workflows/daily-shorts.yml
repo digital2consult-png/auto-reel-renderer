@@ -144,6 +144,32 @@ jobs:
                   kw = kw[:30].rsplit(" ", 1)[0].strip()
               return kw
 
+          def build_brief_note(kw):
+              low = kw.lower()
+              if "போர்" in kw or "பதற்றம்" in kw or "war" in low:
+                  return (
+                      f"{kw} குறித்து இரண்டு முக்கிய தகவல். "
+                      "பிராந்திய எல்லை மற்றும் எரிசக்தி விநியோகத்தில் கவனம் கூடியுள்ளது. "
+                      "பயண மற்றும் சந்தை மாற்றங்களை பொதுமக்கள் கவனமாக கண்காணிக்கின்றனர்."
+                  )
+              if "துபாய்" in kw or "விமான" in kw or "dubai" in low:
+                  return (
+                      f"{kw} தொடர்பான இரண்டு தகவல். "
+                      "விமான சேவை அட்டவணை மற்றும் பயண விதிகளில் மாற்றங்கள் தேடப்படுகின்றன. "
+                      "புறப்படுவதற்கு முன் அதிகாரப்பூர்வ அறிவிப்பை உறுதி செய்ய வேண்டும்."
+                  )
+              if "அரசு" in kw or "திட்டம்" in kw or "தமிழ்நாடு" in kw:
+                  return (
+                      f"{kw} பற்றிய இரண்டு தகவல். "
+                      "பொதுமக்கள் சேவை மற்றும் டிஜிட்டல் பதிவு நடைமுறைகள் அதிகம் விவாதிக்கப்படுகின்றன. "
+                      "தகுதி மற்றும் காலக்கெடு விவரங்களை அதிகாரப்பூர்வ தளத்தில் பார்க்கலாம்."
+                  )
+              return (
+                  f"{kw} பற்றிய இரண்டு தகவல். "
+                  "இத்தலைப்பு தொடர்பான சமீபத்திய அப்டேட்களை மக்கள் தொடர்ந்து தேடுகின்றனர். "
+                  "உறுதியான விவரங்களுக்கு நம்பகமான ஆதாரங்களை சரிபார்க்கவும்."
+              )
+
           def fetch_entries(urls, limit=8):
               headers = {"User-Agent": "Mozilla/5.0"}
               out = []
@@ -200,7 +226,7 @@ jobs:
           rasi_script = f"{date_str} 12 ராசி பலன். " + ". ".join(rasi_lines) + ". நிறைவாகிறது."
           rasi_cards = ["மேஷம் - மீனம் (12 ராசி)", "60 வினாடி சுருக்கப் பலன்", "முக்கிய முடிவுகளில் கவனம்"]
 
-          # 3) Tamil Nadu trending keywords only (strict Tamil, trimmed, no channel names)
+          # 3) Tamil Nadu trending keywords with 2 brief info lines each (~45-60s)
           tn_entries = fetch_entries(RSS_FEEDS["tn_trends"], limit=15)
           keywords = []
           for item in tn_entries:
@@ -218,10 +244,11 @@ jobs:
               if fb not in keywords:
                   keywords.append(fb)
 
+          briefs = [build_brief_note(k) for k in keywords]
           trend_script = (
-              f"{date_str} தமிழ்நாட்டில் டிரெண்டிங் கீவேர்டுகள். "
-              + ", ".join(keywords)
-              + "."
+              f"{date_str} தமிழ்நாட்டில் டிரெண்டிங் கீவேர்டுகளும் சுருக்கத் தகவல்களும். "
+              + " ".join(briefs)
+              + " மேலும் விவரங்களுக்கு தொடர்ந்து இணைந்திருங்கள்."
           )
           trend_cards = [f"#{i+1} {k}" for i, k in enumerate(keywords)]
 
@@ -428,7 +455,7 @@ jobs:
 
           gen_tts_from_file "gold_rate" "+10%"
           gen_tts_from_file "rasi_palan" "+22%"
-          gen_tts_from_file "daily_trend" "+12%"
+          gen_tts_from_file "daily_trend" "+6%"
 
       - name: Generate Shorts
         shell: bash
